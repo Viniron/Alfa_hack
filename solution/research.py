@@ -24,20 +24,21 @@ from validation import is_better, make_folds, score, tune_class_weights
 # ----------------------------------------------------------------- банк гипотез
 # cost — ориентировочная стоимость относительно быстрого baseline (×t0)
 HYPOTHESES: list[dict[str, Any]] = [
-    {"id": "lgb_full", "desc": "LightGBM с меньшим learning_rate и ранней остановкой", "cost": 3.0, "for": "all"},
-    {"id": "log_target", "desc": "регрессия на log1p(target) с обратным преобразованием", "cost": 3.0, "for": "regression"},
-    {"id": "sqrt_target", "desc": "регрессия на sqrt(target)", "cost": 3.0, "for": "regression"},
-    {"id": "cw_balanced", "desc": "веса классов balanced (под Macro F1)", "cost": 3.0, "for": "classification"},
-    {"id": "cw_sqrt", "desc": "мягкие веса классов sqrt(balanced)", "cost": 3.0, "for": "classification"},
-    {"id": "fe1", "desc": "признаки: частоты категорий, индикаторы пропусков", "cost": 3.5, "for": "all"},
-    {"id": "fe2", "desc": "признаки: взаимодействия важных числовых, групповые средние", "cost": 4.0, "for": "all"},
-    {"id": "catboost", "desc": "CatBoost (нативные категории, другой тип бустинга)", "cost": 8.0, "for": "all"},
-    {"id": "xgboost", "desc": "XGBoost hist", "cost": 5.0, "for": "all"},
-    {"id": "lgb_tune", "desc": "подбор гиперпараметров LightGBM (Optuna, ограничен по времени)", "cost": 12.0, "for": "all"},
-    {"id": "lgb_big", "desc": "LightGBM: больше листьев, сильнее регуляризация", "cost": 4.0, "for": "all"},
-    {"id": "lgb_dart_like", "desc": "LightGBM: мелкие деревья, малый lr, много итераций", "cost": 5.0, "for": "all"},
-    {"id": "seeds", "desc": "усреднение лучшей модели по 3 сидам", "cost": 9.0, "for": "all"},
+    {"id": "lgb_full", "desc": "LightGBM с меньшим learning_rate и ранней остановкой", "cost": 1.0, "for": "all"},
+    {"id": "log_target", "desc": "регрессия на log1p(target) с обратным преобразованием", "cost": 1.0, "for": "regression"},
+    {"id": "sqrt_target", "desc": "регрессия на sqrt(target)", "cost": 1.0, "for": "regression"},
+    {"id": "cw_balanced", "desc": "веса классов balanced (под Macro F1)", "cost": 1.0, "for": "classification"},
+    {"id": "cw_sqrt", "desc": "мягкие веса классов sqrt(balanced)", "cost": 1.0, "for": "classification"},
+    {"id": "fe1", "desc": "признаки: частоты категорий, индикаторы пропусков", "cost": 1.2, "for": "all"},
+    {"id": "fe2", "desc": "признаки: взаимодействия важных числовых, групповые средние", "cost": 1.5, "for": "all"},
+    {"id": "catboost", "desc": "CatBoost (нативные категории, другой тип бустинга)", "cost": 2.5, "for": "all"},
+    {"id": "xgboost", "desc": "XGBoost hist", "cost": 1.5, "for": "all"},
+    {"id": "lgb_tune", "desc": "подбор гиперпараметров LightGBM (Optuna, ограничен по времени)", "cost": 4.0, "for": "all"},
+    {"id": "lgb_big", "desc": "LightGBM: больше листьев, сильнее регуляризация", "cost": 1.3, "for": "all"},
+    {"id": "lgb_dart_like", "desc": "LightGBM: мелкие деревья, малый lr, много итераций", "cost": 1.8, "for": "all"},
+    {"id": "seeds", "desc": "усреднение лучшей модели по 3 сидам", "cost": 2.2, "for": "all"},
 ]
+# cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 DEFAULT_ORDER = {
     REGRESSION: ["log_target", "lgb_full", "fe1", "catboost", "lgb_tune", "fe2", "xgboost", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
     MULTICLASS: ["cw_balanced", "cw_sqrt", "lgb_full", "fe1", "catboost", "lgb_tune", "fe2", "xgboost", "lgb_big", "lgb_dart_like", "seeds"],
@@ -76,6 +77,7 @@ class Researcher:
         self.best_cfg: dict[str, Any] = {}
         self.class_weights: np.ndarray | None = None
         self.t0 = 60.0  # время быстрого baseline
+        self.t_full = 180.0  # время полной LightGBM-модели (уточняется по факту)
         self.features_cache: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
         self.submission_written = False
         self.tested: list[str] = []
@@ -134,6 +136,8 @@ class Researcher:
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
+            if cfg.get("model", "lgb") == "lgb" and cfg.get("params", {}).get("learning_rate", 0.1) <= 0.05                     and not name.startswith("tune_"):
+                self.t_full = max(30.0, 0.5 * self.t_full + 0.5 * res.elapsed)  # уточняем оценку времени полной модели
             improved = is_better(self.spec, res.score, best_before)
             self.xlog.add({"name": name, "status": "ok", "score": res.score, "best_before": best_before,
                            "improved": improved, "elapsed": round(res.elapsed, 1), "config": cfg,
@@ -178,6 +182,7 @@ class Researcher:
         t = time.time()
         res = self.experiment("baseline_lgb", cfg, time_limit=limit)
         self.t0 = max(10.0, time.time() - t)
+        self.t_full = 4.0 * self.t0
         if res is None:
             # аварийный запасной baseline: мало деревьев, 3 фолда линейная модель
             LOG.warning("baseline LightGBM не удался — пробую линейную модель")
@@ -223,6 +228,29 @@ class Researcher:
                 LOG.info("план от LLM: %s (%s)", order, str(ans.get("reason", ""))[:200])
         return order
 
+    def replan(self, queue: list[str]) -> list[str]:
+        """Переупорядочивает оставшиеся гипотезы с учётом журнала экспериментов (LLM; без LLM — без изменений)."""
+        system = ("Ты ML-исследователь, ведёшь цикл AutoResearch. По журналу экспериментов реши, какие из оставшихся "
+                  "гипотез запускать дальше и в каком порядке. Верни JSON {\"order\": [...], \"skip\": [...], \"reason\": \"...\"}. "
+                  "Используй только id из списка оставшихся.")
+        journal = self.xlog.summary(20)
+        user = (f"Задача: {self.spec.describe()}\nЛучший результат: {self.best.name} {self.spec.metric}={self.best.score:.5f}\n"
+                f"Лучшая конфигурация: {json.dumps(self.best_cfg, ensure_ascii=False, default=str)[:600]}\n"
+                f"Журнал: {json.dumps(journal, ensure_ascii=False, default=str)[:3000]}\n"
+                f"Осталось времени: {self.budget.remaining_for_research():.0f}s, время полной модели ~{self.t_full:.0f}s\n"
+                f"Оставшиеся гипотезы: {queue}")
+        ans = llm.ask_json("replan", system, user, mock_answer={"order": queue, "skip": [], "reason": "mock"}, max_tokens=400)
+        if not ans or not isinstance(ans.get("order"), list):
+            return queue
+        ids = set(queue)
+        order = [str(x) for x in ans["order"] if str(x) in ids]
+        skip = {str(x) for x in (ans.get("skip") or []) if str(x) in ids}
+        new_queue = [h for h in order if h not in skip] + [h for h in queue if h not in order and h not in skip]
+        if new_queue != queue:
+            LOG.info("перепланирование LLM: %s (%s)", new_queue, str(ans.get("reason", ""))[:200])
+            self.xlog.add({"name": "replan", "status": "ok", "note": str(ans.get("reason", ""))[:200], "order": new_queue})
+        return new_queue
+
     # ------------------------------------------------------------- конфигурации гипотез
     def cfg_for(self, hid: str) -> dict[str, Any] | None:
         base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
@@ -243,7 +271,7 @@ class Researcher:
         elif hid == "fe2":
             c = {**base, "level": "fe2"}
         elif hid == "catboost":
-            c = {**base, "model": "cb", "params": {"learning_rate": 0.06, "n_estimators": 3000, "depth": 7, "early_stopping": 100}}
+            c = {**base, "model": "cb", "params": {"learning_rate": 0.06, "n_estimators": 3000, "depth": 6, "early_stopping": 100}}
         elif hid == "xgboost":
             c = {**base, "model": "xgb", "params": {"learning_rate": 0.05, "n_estimators": 3000, "max_depth": 7, "early_stopping": 100}}
         elif hid == "lgb_big":
@@ -278,7 +306,7 @@ class Researcher:
         h = next((x for x in HYPOTHESES if x["id"] == hid), None)
         if h is None:
             return
-        need = h["cost"] * self.t0 * 1.1 * self.model_factor(hid)
+        need = h["cost"] * self.t_full * 1.1 * self.model_factor(hid)
         if not self.budget.has(need):
             LOG.info("пропуск %s: нужно ~%.0fs, осталось %.0fs", hid, need, self.budget.remaining_for_research())
             self.xlog.add({"name": hid, "status": "skipped", "note": f"нет времени: need={need:.0f}s"})
@@ -295,7 +323,7 @@ class Researcher:
         if cfg == self.best_cfg:
             LOG.info("пропуск %s: конфигурация совпадает с лучшей", hid)
             return
-        limit = min(self.budget.remaining_for_research() * 0.6, max(need * 1.5, 120.0))
+        limit = min(self.budget.remaining_for_research() * 0.6, max(need * 1.6, 120.0))
         LOG.info("=== гипотеза %s: %s (лимит %.0fs, %s)", hid, h["desc"], limit, mem_info())
         self.experiment(hid, cfg, time_limit=limit)
         self.tested.append(hid)
@@ -312,8 +340,8 @@ class Researcher:
         base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
         if base.get("model") != "lgb":
             base["model"] = "lgb"
-        total = min(self.budget.remaining_for_research() * 0.4, max(12 * self.t0, 300.0))
-        per_trial = max(2.5 * self.t0, 60.0)
+        total = min(self.budget.remaining_for_research() * 0.4, max(4 * self.t_full, 300.0))
+        per_trial = max(1.2 * self.t_full, 60.0)
         deadline = time.time() + total
         LOG.info("=== тюнинг LightGBM: бюджет %.0fs, ~%.0fs на пробу", total, per_trial)
         spec = self.spec
@@ -364,7 +392,7 @@ class Researcher:
             return
         preds_oof, preds_test, names = [self.best.oof], [self.best.test_pred], [self.best.name]
         for s in (7, 2024):
-            need = 3.0 * self.t0 * (2.5 if base.get("model") == "cb" else 1.0)
+            need = 1.1 * self.t_full * (2.5 if base.get("model") == "cb" else 1.0)
             if not self.budget.has(need):
                 break
             cfg = {**base, "seed": s}
@@ -455,11 +483,17 @@ class Researcher:
             raise RuntimeError("ни один baseline не обучился")
         order = self.plan()
         LOG.info("план гипотез: %s", order)
-        for hid in order:
-            if not self.budget.has(2 * self.t0):
+        done = 0
+        queue = list(order)
+        while queue:
+            if not self.budget.has(0.8 * self.t_full):
                 LOG.info("бюджет исчерпан, прекращаю исследования (%s)", self.budget)
                 break
+            hid = queue.pop(0)
             self.run_hypothesis(hid)
+            done += 1
+            if done % 3 == 0 and len(queue) > 1:
+                queue = self.replan(queue)
         self.run_blend()
         self.run_class_weight_tuning()
         self.write_best("final")

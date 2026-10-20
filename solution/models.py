@@ -136,7 +136,7 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
              depth=params.get("depth", 6), l2_leaf_reg=params.get("l2_leaf_reg", 3.0),
              random_seed=seed, thread_count=n_jobs, verbose=False, allow_writing_files=False,
              od_type="Iter", od_wait=params.get("early_stopping", 100),
-             border_count=params.get("border_count", 254))
+             border_count=params.get("border_count", 128), max_ctr_complexity=params.get("max_ctr_complexity", 2))
     if params.get("bootstrap_type"):
         p["bootstrap_type"] = params["bootstrap_type"]
     if spec.task_type == REGRESSION:
@@ -156,7 +156,11 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
     del probe
     max_iter = int(max(100, min(p["iterations"], budget / max(per_iter, 1e-4) * 0.9)))
     if max_iter < p["iterations"]:
-        LOG.info("catboost: итерации ограничены %d (%.3f с/итер, бюджет %.0f с)", max_iter, per_iter, budget)
+        # мало итераций влезает — компенсируем learning rate (цель ~1500 итераций эквивалента)
+        lr_new = float(min(0.3, max(p["learning_rate"], p["learning_rate"] * 1500.0 / max_iter)))
+        LOG.info("catboost: итерации ограничены %d (%.3f с/итер, бюджет %.0f с), lr %.3f -> %.3f",
+                 max_iter, per_iter, budget, p["learning_rate"], lr_new)
+        p["learning_rate"] = lr_new
     p["iterations"] = max_iter
     model = type(model)(**p)
     model.fit(pool_tr, eval_set=pool_va, use_best_model=True)
