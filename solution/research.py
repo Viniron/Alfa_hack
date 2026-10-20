@@ -107,9 +107,13 @@ class Researcher:
 
     def features(self, level: str) -> tuple[pd.DataFrame, pd.DataFrame]:
         if level not in self.features_cache:
-            X = sanitize_columns(self.fb.build(self.train, level))
-            Xt = sanitize_columns(self.fb.build(self.test, level))
-            Xt = Xt[X.columns]
+            # строим на объединённом train+test, чтобы частоты/групповые статистики были согласованы
+            n_tr = len(self.train)
+            cols = [c for c in self.test.columns if c in self.train.columns]
+            both = pd.concat([self.train[cols], self.test[cols]], axis=0, ignore_index=True)
+            XX = sanitize_columns(self.fb.build(both, level))
+            X, Xt = XX.iloc[:n_tr].reset_index(drop=True), XX.iloc[n_tr:].reset_index(drop=True)
+            del XX, both
             self.features_cache[level] = (X, Xt)
             LOG.info("признаки уровня %s: %d колонок", level, X.shape[1])
         return self.features_cache[level]
@@ -129,6 +133,7 @@ class Researcher:
                          time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes)
             res.config = dict(cfg)
             self.results[name] = res
+            self.prune_results()
             improved = is_better(self.spec, res.score, best_before)
             self.xlog.add({"name": name, "status": "ok", "score": res.score, "best_before": best_before,
                            "improved": improved, "elapsed": round(res.elapsed, 1), "config": cfg,
@@ -247,19 +252,33 @@ class Researcher:
             c = {**base, "model": "lgb", "params": {**full_params, "learning_rate": 0.015, "num_leaves": 31, "n_estimators": 8000, "early_stopping": 300}}
         else:
             return None
-        # если текущая лучшая модель — не lgb, гипотезы-"lgb_*" всё равно запускаются на lgb; остальные — на лучшей модели
-        if hid in ("log_target", "sqrt_target", "cw_balanced", "cw_sqrt", "fe1", "fe2") and c.get("model") not in ("lgb",):
-            # для устойчивости гипотезы о таргете/признаках проверяем на LightGBM (быстро), затем переносим на лучшую
-            c["model"], c["params"] = "lgb", {**full_params}
+        # гипотезы о таргете/признаках проверяются на текущей лучшей модели (честное сравнение с лучшим результатом)
         if c.get("model") == "lgb" and not c.get("params"):
             c["params"] = {**full_params}
         return c
+
+    def model_factor(self, hid: str) -> float:
+        """Поправка стоимости: гипотезы на текущей лучшей модели дороже, если это CatBoost/XGBoost."""
+        if hid in ("catboost", "xgboost", "lgb_full", "lgb_big", "lgb_dart_like", "lgb_tune"):
+            return 1.0
+        m = self.best_cfg.get("model", "lgb") if self.best_cfg else "lgb"
+        return {"cb": 2.5, "xgb": 1.5}.get(m, 1.0)
+
+    def prune_results(self, keep: int = 10) -> None:
+        """Держим в памяти только лучшие результаты (OOF+test у каждого)."""
+        if len(self.results) <= keep:
+            return
+        ranked = sorted(self.results.values(), key=lambda r: r.score if self.spec.direction == "min" else -r.score)
+        for r in ranked[keep:]:
+            if self.best is not None and r is self.best:
+                continue
+            self.results.pop(r.name, None)
 
     def run_hypothesis(self, hid: str) -> None:
         h = next((x for x in HYPOTHESES if x["id"] == hid), None)
         if h is None:
             return
-        need = h["cost"] * self.t0 * 1.1
+        need = h["cost"] * self.t0 * 1.1 * self.model_factor(hid)
         if not self.budget.has(need):
             LOG.info("пропуск %s: нужно ~%.0fs, осталось %.0fs", hid, need, self.budget.remaining_for_research())
             self.xlog.add({"name": hid, "status": "skipped", "note": f"нет времени: need={need:.0f}s"})

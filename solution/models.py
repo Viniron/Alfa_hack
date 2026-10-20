@@ -109,6 +109,7 @@ def _fit_lgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
         if time.time() > deadline:
             raise lgb.callback.EarlyStopException(env.iteration, env.evaluation_result_list)
 
+    time_cb.order = 30  # lightgbm сортирует callbacks по атрибуту order
     callbacks = [lgb.early_stopping(es, verbose=False), time_cb]
     model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], callbacks=callbacks,
               categorical_feature=[c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)] or "auto")
@@ -187,7 +188,6 @@ def _fit_xgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
         def after_iteration(self, model, epoch, evals_log):
             return time.time() > deadline
 
-    p_cb = p.copy()
     model.set_params(callbacks=[TimeCB()])
     model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], verbose=False)
     try:

@@ -124,7 +124,6 @@ class FeatureBuilder:
                     pass
         self.cat_levels: dict[str, list[str]] = {}
         for c in self.types.categorical:
-            vals = pd.concat([train[c], test[c]]).astype(str).where(lambda s: s.notna(), NA_TOKEN)
             vals = pd.concat([train[c], test[c]])
             vals = vals.where(vals.notna(), NA_TOKEN).astype(str).str.strip()
             levels = vals.value_counts().index.tolist()
@@ -162,7 +161,7 @@ class FeatureBuilder:
             out[f"{c}__month"] = dt.dt.month.astype("float32")
             out[f"{c}__day"] = dt.dt.day.astype("float32")
             out[f"{c}__dow"] = dt.dt.dayofweek.astype("float32")
-            out[f"{c}__ts"] = (dt.astype("int64", errors="ignore") // 10**9).astype("float32") if dt.notna().any() else np.nan
+            out[f"{c}__ts"] = ((dt - pd.Timestamp("1970-01-01")).dt.total_seconds() / 86400.0).astype("float32")
         for c in self.types.text:
             s = df[c].fillna("").astype(str)
             out[f"{c}__len"] = s.str.len().astype("float32")
@@ -183,7 +182,8 @@ class FeatureBuilder:
             na = X[num].isna()
             add["__n_missing"] = na.sum(axis=1).astype("float32")
             for c in num:
-                if 0.01 < na[c].mean() < 0.99 if len(na) else False:
+                share = float(na[c].mean()) if len(na) else 0.0
+                if 0.01 < share < 0.99:
                     add[f"{c}__isna"] = na[c].astype("float32")
         for c in self.types.categorical:
             v = df[c].where(df[c].notna(), NA_TOKEN).astype(str).str.strip()

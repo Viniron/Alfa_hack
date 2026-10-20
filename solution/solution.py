@@ -103,7 +103,8 @@ def main(argv: list[str]) -> int:
     setup_logging(work_dir)
     load_env_file(task_dir)
     total = env_int("TIME_BUDGET_SEC", 9000)
-    reserve = max(120, min(600, int(total * 0.08)))
+    # резерв на финальную запись: 8% бюджета, но от 30 с до 600 с и не больше трети бюджета
+    reserve = int(min(max(30, total * 0.08), 600, total / 3))
     budget = Budget(total_sec=total, reserve_sec=reserve)
     budget.start = START
     LOG.info("старт: task=%s budget=%ds reserve=%ds cpu=%s python=%s", task_md, total, reserve, os.cpu_count(), sys.version.split()[0])
