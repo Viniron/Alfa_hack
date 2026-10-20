@@ -1,0 +1,314 @@
+"""Обёртки моделей (LightGBM, CatBoost, XGBoost) с единым CV-интерфейсом.
+
+run_cv(...) возвращает OOF-предсказания, усреднённые по фолдам предсказания теста и метрику.
+Все модели обучаются с ранней остановкой по валидационному фолду и контролем времени.
+"""
+from __future__ import annotations
+
+import time
+import warnings
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from common import LOG, mem_info
+from task_parser import REGRESSION, TaskSpec
+from validation import score
+
+warnings.filterwarnings("ignore")
+
+
+class ExperimentTimeout(Exception):
+    pass
+
+
+@dataclass
+class CVResult:
+    name: str
+    oof: np.ndarray
+    test_pred: np.ndarray
+    fold_scores: list[float]
+    score: float
+    elapsed: float
+    importances: pd.Series | None = None
+    config: dict[str, Any] = field(default_factory=dict)
+    n_folds_done: int = 0
+
+
+# ------------------------------------------------------------------ таргет
+class TargetTransform:
+    def __init__(self, kind: str = "none"):
+        self.kind = kind
+
+    def fit(self, y: np.ndarray) -> "TargetTransform":
+        if self.kind == "log1p" and np.nanmin(y) < 0:
+            self.shift = -float(np.nanmin(y))
+        else:
+            self.shift = 0.0
+        return self
+
+    def forward(self, y: np.ndarray) -> np.ndarray:
+        if self.kind == "log1p":
+            return np.log1p(np.clip(y + self.shift, 0, None))
+        if self.kind == "sqrt":
+            return np.sqrt(np.clip(y + self.shift, 0, None))
+        return y
+
+    def inverse(self, z: np.ndarray) -> np.ndarray:
+        if self.kind == "log1p":
+            return np.expm1(np.clip(z, -20, 50)) - self.shift
+        if self.kind == "sqrt":
+            return np.square(z) - self.shift
+        return z
+
+
+def class_sample_weight(y: np.ndarray, mode: str | None, n_classes: int) -> np.ndarray | None:
+    if not mode or mode == "none":
+        return None
+    counts = np.bincount(y, minlength=n_classes).astype(float)
+    counts[counts == 0] = 1
+    w = len(y) / (n_classes * counts)
+    if mode == "sqrt":
+        w = np.sqrt(w)
+    elif mode == "log":
+        w = 1 + np.log(w.clip(1, None))
+    return w[y]
+
+
+# ------------------------------------------------------------------ модели
+def _lgb_params(spec: TaskSpec, params: dict[str, Any], n_jobs: int, seed: int, n_classes: int) -> dict[str, Any]:
+    p = dict(n_estimators=params.get("n_estimators", 3000), learning_rate=params.get("learning_rate", 0.05),
+             num_leaves=params.get("num_leaves", 63), min_child_samples=params.get("min_child_samples", 20),
+             subsample=params.get("subsample", 0.8), subsample_freq=1, colsample_bytree=params.get("colsample_bytree", 0.8),
+             reg_lambda=params.get("reg_lambda", 1.0), reg_alpha=params.get("reg_alpha", 0.0),
+             max_bin=params.get("max_bin", 255), n_jobs=n_jobs, random_state=seed, verbose=-1,
+             cat_smooth=params.get("cat_smooth", 10), max_cat_to_onehot=4)
+    if "min_split_gain" in params:
+        p["min_split_gain"] = params["min_split_gain"]
+    if spec.task_type == REGRESSION:
+        p["objective"] = params.get("objective", "regression")
+    elif n_classes == 2:
+        p["objective"] = "binary"
+    else:
+        p["objective"] = "multiclass"
+        p["num_class"] = n_classes
+    return p
+
+
+def _fit_lgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, deadline):
+    import lightgbm as lgb
+
+    p = _lgb_params(spec, params, n_jobs, seed, n_classes)
+    Model = lgb.LGBMRegressor if spec.task_type == REGRESSION else lgb.LGBMClassifier
+    model = Model(**p)
+    es = params.get("early_stopping", 100)
+
+    def time_cb(env):
+        if time.time() > deadline:
+            raise lgb.callback.EarlyStopException(env.iteration, env.evaluation_result_list)
+
+    callbacks = [lgb.early_stopping(es, verbose=False), time_cb]
+    model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], callbacks=callbacks,
+              categorical_feature=[c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)] or "auto")
+    imp = pd.Series(model.booster_.feature_importance("gain"), index=Xtr.columns)
+    return model, imp
+
+
+def _to_cb_frame(X: pd.DataFrame, cat_cols: list[str]) -> pd.DataFrame:
+    if not cat_cols:
+        return X
+    X = X.copy()
+    for c in cat_cols:
+        X[c] = X[c].astype(str)
+    return X
+
+
+def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, deadline):
+    from catboost import CatBoostClassifier, CatBoostRegressor, Pool
+
+    cat_cols = [c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)]
+    Xtr_, Xva_ = _to_cb_frame(Xtr, cat_cols), _to_cb_frame(Xva, cat_cols)
+    budget = max(30.0, deadline - time.time())
+    p = dict(iterations=params.get("n_estimators", 3000), learning_rate=params.get("learning_rate", 0.05),
+             depth=params.get("depth", 6), l2_leaf_reg=params.get("l2_leaf_reg", 3.0),
+             random_seed=seed, thread_count=n_jobs, verbose=False, allow_writing_files=False,
+             od_type="Iter", od_wait=params.get("early_stopping", 100),
+             border_count=params.get("border_count", 254))
+    if params.get("bootstrap_type"):
+        p["bootstrap_type"] = params["bootstrap_type"]
+    if spec.task_type == REGRESSION:
+        p["loss_function"] = params.get("loss_function", "RMSE")
+        model = CatBoostRegressor(**p)
+    else:
+        p["loss_function"] = "Logloss" if n_classes == 2 else "MultiClass"
+        model = CatBoostClassifier(**p)
+    # CatBoost не умеет останавливаться по времени → ограничиваем итерации оценкой скорости
+    pool_tr = Pool(Xtr_, ytr, cat_features=cat_cols, weight=wtr)
+    pool_va = Pool(Xva_, yva, cat_features=cat_cols)
+    # пробный замер скорости: 30 итераций
+    probe = type(model)(**{**p, "iterations": 30})
+    t0 = time.time()
+    probe.fit(pool_tr, eval_set=pool_va)
+    per_iter = (time.time() - t0) / 30.0
+    del probe
+    max_iter = int(max(100, min(p["iterations"], budget / max(per_iter, 1e-4) * 0.9)))
+    if max_iter < p["iterations"]:
+        LOG.info("catboost: итерации ограничены %d (%.3f с/итер, бюджет %.0f с)", max_iter, per_iter, budget)
+    p["iterations"] = max_iter
+    model = type(model)(**p)
+    model.fit(pool_tr, eval_set=pool_va, use_best_model=True)
+    imp = pd.Series(model.get_feature_importance(), index=Xtr.columns)
+    return model, imp
+
+
+def _fit_xgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, deadline):
+    import xgboost as xgb
+
+    p = dict(n_estimators=params.get("n_estimators", 3000), learning_rate=params.get("learning_rate", 0.05),
+             max_depth=params.get("max_depth", 7), subsample=params.get("subsample", 0.8),
+             colsample_bytree=params.get("colsample_bytree", 0.8), min_child_weight=params.get("min_child_weight", 1),
+             reg_lambda=params.get("reg_lambda", 1.0), reg_alpha=params.get("reg_alpha", 0.0),
+             tree_method="hist", enable_categorical=True, max_cat_to_onehot=4, n_jobs=n_jobs, random_state=seed,
+             early_stopping_rounds=params.get("early_stopping", 100), verbosity=0)
+    if spec.task_type == REGRESSION:
+        p["objective"] = "reg:squarederror"
+        model = xgb.XGBRegressor(**p)
+    elif n_classes == 2:
+        p["objective"] = "binary:logistic"
+        model = xgb.XGBClassifier(**p)
+    else:
+        p["objective"] = "multi:softprob"
+        p["num_class"] = n_classes
+        model = xgb.XGBClassifier(**p)
+
+    class TimeCB(xgb.callback.TrainingCallback):
+        def after_iteration(self, model, epoch, evals_log):
+            return time.time() > deadline
+
+    p_cb = p.copy()
+    model.set_params(callbacks=[TimeCB()])
+    model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], verbose=False)
+    try:
+        bst = model.get_booster()
+        gain = bst.get_score(importance_type="gain")
+        imp = pd.Series({c: gain.get(c, 0.0) for c in Xtr.columns})
+    except Exception:  # noqa: BLE001
+        imp = None
+    return model, imp
+
+
+def _fit_sklearn(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, deadline):
+    """Простая линейная/логистическая модель на числовых признаках (резерв/разнообразие для блендинга)."""
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import LogisticRegression, Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    num_cols = [c for c in Xtr.columns if not isinstance(Xtr[c].dtype, pd.CategoricalDtype)]
+    cat_cols = [c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)]
+
+    def prep(X):
+        parts = [X[num_cols].astype("float32").replace([np.inf, -np.inf], np.nan)]
+        for c in cat_cols:
+            parts.append(X[c].cat.codes.astype("float32").rename(c))
+        return pd.concat(parts, axis=1)
+
+    if spec.task_type == REGRESSION:
+        model = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=params.get("alpha", 1.0)))
+    else:
+        model = make_pipeline(SimpleImputer(strategy="median"), StandardScaler(),
+                              LogisticRegression(max_iter=300, C=params.get("C", 1.0), n_jobs=n_jobs))
+    model.fit(prep(Xtr), ytr, **({"logisticregression__sample_weight": wtr} if (wtr is not None and spec.task_type != REGRESSION) else {}))
+
+    class Wrapper:
+        def predict(self, X):
+            return model.predict(prep(X))
+
+        def predict_proba(self, X):
+            return model.predict_proba(prep(X))
+
+        classes_ = getattr(model, "classes_", None)
+
+    w = Wrapper()
+    if spec.task_type != REGRESSION:
+        w.classes_ = model.steps[-1][1].classes_
+    return w, None
+
+
+FITTERS = {"lgb": _fit_lgb, "cb": _fit_cb, "xgb": _fit_xgb, "linear": _fit_sklearn}
+
+
+def _predict(model, X: pd.DataFrame, spec: TaskSpec, n_classes: int, model_name: str) -> np.ndarray:
+    if model_name == "cb":
+        cat_cols = [c for c in X.columns if isinstance(X[c].dtype, pd.CategoricalDtype)]
+        X = _to_cb_frame(X, cat_cols)
+    if spec.task_type == REGRESSION:
+        return np.asarray(model.predict(X), dtype=float).ravel()
+    proba = np.asarray(model.predict_proba(X), dtype=float)
+    if proba.ndim == 1:
+        proba = np.c_[1 - proba, proba]
+    classes = getattr(model, "classes_", None)
+    if classes is not None and len(classes) != n_classes:
+        full = np.zeros((len(X), n_classes))
+        for j, c in enumerate(np.asarray(classes).astype(int)):
+            full[:, c] = proba[:, j]
+        proba = full
+    return proba
+
+
+# ------------------------------------------------------------------ CV
+def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, y: np.ndarray,
+           X_test: pd.DataFrame, folds: list[tuple[np.ndarray, np.ndarray]], spec: TaskSpec,
+           target_tf: str = "none", class_weight: str | None = None, time_limit: float = 600.0,
+           n_jobs: int = 4, seed: int = 42, n_classes: int = 1) -> CVResult:
+    t_start = time.time()
+    deadline_total = t_start + time_limit
+    n = len(X)
+    tf = TargetTransform(target_tf).fit(y) if spec.task_type == REGRESSION else None
+    if spec.task_type == REGRESSION:
+        oof = np.full(n, np.nan)
+        test_pred = np.zeros(len(X_test))
+    else:
+        oof = np.full((n, n_classes), np.nan)
+        test_pred = np.zeros((len(X_test), n_classes))
+    fold_scores: list[float] = []
+    imps: list[pd.Series] = []
+    fitter = FITTERS[model_name]
+    y_fit = tf.forward(y.astype(float)) if tf else y
+    weights = class_sample_weight(y, class_weight, n_classes) if spec.task_type != REGRESSION else None
+    n_folds = len(folds)
+    for i, (tr, va) in enumerate(folds):
+        now = time.time()
+        if i > 0:
+            per_fold = (now - t_start) / i
+            if now + per_fold > deadline_total + 0.15 * time_limit:
+                raise ExperimentTimeout(f"{name}: прогноз времени превышает лимит после {i} фолдов")
+        fold_deadline = min(deadline_total + 0.15 * time_limit, now + max(20.0, (deadline_total - now) / (n_folds - i)))
+        Xtr, Xva = X.iloc[tr], X.iloc[va]
+        wtr = weights[tr] if weights is not None else None
+        model, imp = fitter(spec, Xtr, y_fit[tr], Xva, y_fit[va], wtr, params, n_jobs, seed + i, n_classes, fold_deadline)
+        pva = _predict(model, Xva, spec, n_classes, model_name)
+        pte = _predict(model, X_test, spec, n_classes, model_name)
+        if tf:
+            pva, pte = tf.inverse(pva), tf.inverse(pte)
+        oof[va] = pva
+        test_pred += pte / n_folds
+        fs = score(spec, y[va], pva)
+        fold_scores.append(fs)
+        if imp is not None:
+            imps.append(imp)
+        LOG.info("  %s fold %d/%d: %s=%.5f (%.0fs) %s", name, i + 1, n_folds, spec.metric, fs, time.time() - now, mem_info())
+        del model
+    total = score(spec, y, oof)
+    importances = None
+    if imps:
+        importances = pd.concat(imps, axis=1).mean(axis=1).sort_values(ascending=False)
+    res = CVResult(name=name, oof=oof, test_pred=test_pred, fold_scores=fold_scores, score=total,
+                   elapsed=time.time() - t_start, importances=importances,
+                   config={"model": model_name, "params": params, "target_tf": target_tf, "class_weight": class_weight},
+                   n_folds_done=n_folds)
+    LOG.info("%s: CV %s=%.5f (folds %s) за %.0fs", name, spec.metric, total,
+             [round(s, 4) for s in fold_scores], res.elapsed)
+    return res

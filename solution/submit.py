@@ -1,0 +1,64 @@
+"""Формирование submission.csv строго по sample_submission / test.csv."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from common import LOG
+from task_parser import REGRESSION, TaskSpec
+
+
+def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sample: pd.DataFrame | None,
+                     classes: list | None, class_weights: np.ndarray | None = None, tag: str = "") -> Path:
+    """pred: регрессия — (n,), классификация — вероятности (n,k). Пишет task_dir/submission.csv атомарно."""
+    out_path = spec.task_dir / "submission.csv"
+    n = len(test)
+    if spec.task_type == REGRESSION:
+        values = np.asarray(pred, dtype=float).ravel()
+        if len(values) != n:
+            raise ValueError(f"размер предсказаний {len(values)} != {n}")
+        values = np.where(np.isfinite(values), values, np.nanmedian(values[np.isfinite(values)]) if np.isfinite(values).any() else 0.0)
+    else:
+        proba = np.asarray(pred, dtype=float)
+        if proba.ndim == 1:
+            idx = proba.astype(int)
+        else:
+            if class_weights is not None:
+                proba = proba * class_weights[None, :]
+            idx = proba.argmax(axis=1)
+        if len(idx) != n:
+            raise ValueError(f"размер предсказаний {len(idx)} != {n}")
+        values = np.asarray(classes, dtype=object)[idx]
+    id_col = spec.id_col
+    sub_cols = list(sample.columns) if sample is not None and len(sample.columns) >= 2 else [id_col or "id", spec.target_col]
+    sub_id_col, sub_tgt_col = sub_cols[0], sub_cols[1]
+    if id_col and id_col in test.columns:
+        ids = test[id_col].values
+    elif sample is not None and len(sample) == n:
+        ids = sample[sub_id_col].values
+    else:
+        ids = np.arange(n)
+    sub = pd.DataFrame({sub_id_col: ids, sub_tgt_col: values})
+    # если sample_submission задаёт другой порядок id — выравниваем по нему
+    if sample is not None and len(sample) == n and sub_id_col in sample.columns:
+        try:
+            if not np.array_equal(sample[sub_id_col].values, ids):
+                LOG.warning("порядок id в sample_submission отличается от test.csv — выравниваю по sample")
+                sub = sub.set_index(sub_id_col).reindex(sample[sub_id_col].values).reset_index()
+                if sub[sub_tgt_col].isna().any():
+                    LOG.warning("после выравнивания есть пропуски — возвращаю порядок test.csv")
+                    sub = pd.DataFrame({sub_id_col: ids, sub_tgt_col: values})
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("выравнивание по sample не удалось: %s", e)
+    # типы
+    if spec.task_type == REGRESSION and sample is not None and pd.api.types.is_integer_dtype(sample[sub_tgt_col]) \
+            and np.allclose(sub[sub_tgt_col], np.round(sub[sub_tgt_col]), atol=1e-6):
+        sub[sub_tgt_col] = np.round(sub[sub_tgt_col]).astype(int)
+    tmp = out_path.with_suffix(".tmp")
+    sub.to_csv(tmp, index=False, encoding="utf-8")
+    tmp.replace(out_path)
+    LOG.info("submission.csv записан (%s): %d строк, колонки %s%s", tag, len(sub), list(sub.columns),
+             "" if spec.task_type != REGRESSION else f", mean={float(np.mean(values)):.4g}")
+    return out_path
