@@ -1,0 +1,153 @@
+01:49:07 [I] старт: task=C:\Users\Vaint\alfa_runs\t1_final\task.md budget=4500s reserve=360s cpu=4/4 python=3.12.10
+01:49:22 [I] LLM режим: mock, модель: qwen/qwen3.8-27b
+01:49:22 [I] файлы: {'train': 'regression\\participants\\train.csv', 'test': 'regression\\participants\\test.csv', 'sample': 'regression\\participants\\sample_submission.csv', 'dict': 'regression\\participants\\data_dictionary.csv'}
+01:49:24 [I] train (53308, 64), test (22449, 63), sample (22449, 2)
+01:49:24 [I] LLM[mock] task_spec -> заготовленный ответ
+01:49:24 [I] спецификация: type=regression target=site_eui id=id metric=rmse(min) classes=- source=llm+heuristic
+01:49:24 [I] заметки LLM: mock: согласен с эвристикой
+01:49:25 [I] типы: numeric=59 categorical=3 datetime=0 text=0 dropped=0 []
+01:49:26 [I] профиль данных: {"n_train": 53308, "n_test": 22449, "n_features": 62, "n_numeric": 59, "n_categorical": 3, "n_datetime": 0, "n_text": 0, "dropped": {}, "missing_share": 0.04130984395006983, "high_cardinality_cats": {"facility_type": 60}, "target": {"min": 1.001169302, "median": 76.78808258500001, "mean": 83.96157549617598, "max": 993.4282595, "std": 58.71451534143932, "skew": 4.764385252234556, "nonneg": true}}
+01:49:26 [I] признаки уровня base: 62 колонок
+01:49:37 [I]   baseline_lgb fold 1/5: rmse=43.37953 (10s) rss=0.3GB avail=1.9GB
+01:49:59 [I]   baseline_lgb fold 2/5: rmse=42.13417 (23s) rss=0.3GB avail=1.9GB
+01:50:10 [I]   baseline_lgb fold 3/5: rmse=41.65227 (11s) rss=0.3GB avail=1.8GB
+01:50:23 [I]   baseline_lgb fold 4/5: rmse=42.89951 (13s) rss=0.3GB avail=1.8GB
+01:50:33 [I]   baseline_lgb fold 5/5: rmse=39.79844 (10s) rss=0.3GB avail=1.8GB
+01:50:33 [I] baseline_lgb: CV rmse=41.99113 (folds [43.3795, 42.1342, 41.6523, 42.8995, 39.7984]) за 67s
+01:50:33 [I] >>> ПРИНЯТО baseline_lgb: rmse 41.99113 (было -)
+01:50:33 [I] клиппинг 8 предсказаний в диапазон [1.001, 1043]
+01:50:33 [I] submission.csv записан (baseline_lgb): 22449 строк, колонки ['id', 'site_eui'], mean=85.19
+01:50:33 [I] топ признаков: {'facility_type': 131665363.9, 'energy_star_rating': 124077664.6, 'floor_area': 79846610.5, 'year_built': 74856824.7, 'ELEVATION': 14006786.7, 'days_with_fog': 6949184.0, 'State_Factor': 5958929.2, 'building_class': 5038858.2, 'january_min_temp_c': 4470454.4, 'july_avg_temp_c': 3492509.1}
+01:50:33 [I] LLM[mock] plan -> заготовленный ответ
+01:50:33 [I] план от LLM: ['log_target', 'lgb_full', 'fe1', 'catboost', 'lgb_tune', 'fe2', 'xgboost', 'lgb_big', 'sqrt_target', 'lgb_dart_like', 'seeds'] (mock)
+01:50:33 [I] план гипотез: ['log_target', 'lgb_full', 'fe1', 'catboost', 'lgb_tune', 'fe2', 'xgboost', 'lgb_big', 'sqrt_target', 'lgb_dart_like', 'seeds']
+01:50:33 [I] === гипотеза log_target: регрессия на log1p(target) с обратным преобразованием (лимит 474s, rss=0.3GB avail=1.8GB)
+01:50:51 [I]   log_target fold 1/5: rmse=45.73999 (18s) rss=0.3GB avail=1.8GB
+01:51:04 [I]   log_target fold 2/5: rmse=44.63511 (13s) rss=0.3GB avail=1.8GB
+01:51:21 [I]   log_target fold 3/5: rmse=41.66678 (18s) rss=0.3GB avail=1.8GB
+01:51:42 [I]   log_target fold 4/5: rmse=44.68371 (21s) rss=0.3GB avail=1.8GB
+01:52:08 [I]   log_target fold 5/5: rmse=39.98376 (26s) rss=0.3GB avail=1.8GB
+01:52:08 [I] log_target: CV rmse=43.39565 (folds [45.74, 44.6351, 41.6668, 44.6837, 39.9838]) за 95s
+01:52:08 [I] отклонено log_target: 43.39565 не лучше 41.99113
+01:52:08 [I] === гипотеза lgb_full: LightGBM с меньшим learning_rate и ранней остановкой (лимит 474s, rss=0.3GB avail=1.8GB)
+01:52:46 [I]   lgb_full fold 1/5: rmse=43.35841 (38s) rss=0.3GB avail=1.6GB
+01:53:48 [I]   lgb_full fold 2/5: rmse=41.70707 (62s) rss=0.3GB avail=2.1GB
+01:54:21 [I]   lgb_full fold 3/5: rmse=41.19247 (33s) rss=0.3GB avail=2.1GB
+01:55:10 [I]   lgb_full fold 4/5: rmse=42.55709 (50s) rss=0.3GB avail=2.1GB
+01:55:40 [I]   lgb_full fold 5/5: rmse=39.57549 (29s) rss=0.3GB avail=2.1GB
+01:55:40 [I] lgb_full: CV rmse=41.69793 (folds [43.3584, 41.7071, 41.1925, 42.5571, 39.5755]) за 212s
+01:55:40 [I] >>> ПРИНЯТО lgb_full: rmse 41.69793 (было 41.99113)
+01:55:40 [I] клиппинг 5 предсказаний в диапазон [1.001, 1043]
+01:55:40 [I] submission.csv записан (lgb_full): 22449 строк, колонки ['id', 'site_eui'], mean=84.78
+01:55:40 [I] === гипотеза fe1: признаки: частоты категорий, индикаторы пропусков (лимит 508s, rss=0.2GB avail=2.2GB)
+01:55:40 [I] признаки уровня fe1: 72 колонок
+01:56:16 [I]   fe1 fold 1/5: rmse=43.20192 (35s) rss=0.3GB avail=2.1GB
+01:56:54 [I]   fe1 fold 2/5: rmse=41.58688 (38s) rss=0.3GB avail=2.1GB
+01:57:31 [I]   fe1 fold 3/5: rmse=41.08471 (37s) rss=0.3GB avail=2.1GB
+01:58:11 [I]   fe1 fold 4/5: rmse=42.46323 (40s) rss=0.3GB avail=2.1GB
+01:58:33 [I]   fe1 fold 5/5: rmse=39.39152 (22s) rss=0.3GB avail=2.1GB
+01:58:33 [I] fe1: CV rmse=41.56598 (folds [43.2019, 41.5869, 41.0847, 42.4632, 39.3915]) за 173s
+01:58:33 [I] >>> ПРИНЯТО fe1: rmse 41.56598 (было 41.69793)
+01:58:33 [I] клиппинг 4 предсказаний в диапазон [1.001, 1043]
+01:58:33 [I] submission.csv записан (fe1): 22449 строк, колонки ['id', 'site_eui'], mean=84.58
+01:58:33 [I] LLM[mock] replan -> заготовленный ответ
+01:58:33 [I] === гипотеза catboost: CatBoost (нативные категории, другой тип бустинга) (лимит 910s, rss=0.3GB avail=2.1GB)
+01:58:38 [I] catboost: итерации ограничены 1309 (0.125 с/итер, бюджет 182 с), lr 0.060 -> 0.069
+02:00:52 [I]   catboost fold 1/5: rmse=43.93904 (138s) rss=0.4GB avail=2.0GB
+02:00:56 [I] catboost: итерации ограничены 1185 (0.146 с/итер, бюджет 193 с), lr 0.060 -> 0.076
+02:02:47 [I]   catboost fold 2/5: rmse=44.27561 (115s) rss=0.4GB avail=2.0GB
+02:02:50 [I] catboost: итерации ограничены 2049 (0.096 с/итер, бюджет 219 с), lr 0.060 -> 0.060
+02:06:28 [I]   catboost fold 3/5: rmse=42.36145 (222s) rss=0.4GB avail=2.0GB
+02:06:32 [I] catboost: итерации ограничены 2063 (0.095 с/итер, бюджет 217 с), lr 0.060 -> 0.060
+02:09:52 [I]   catboost fold 4/5: rmse=43.96129 (204s) rss=0.4GB avail=2.1GB
+02:09:56 [I] catboost: итерации ограничены 1968 (0.106 с/итер, бюджет 231 с), lr 0.060 -> 0.060
+02:13:08 [I]   catboost fold 5/5: rmse=40.24724 (196s) rss=0.4GB avail=2.0GB
+02:13:08 [I] catboost: CV rmse=42.98351 (folds [43.939, 44.2756, 42.3615, 43.9613, 40.2472]) за 874s
+02:13:08 [I] отклонено catboost: 42.98351 не лучше 41.56598
+02:13:09 [I] === тюнинг LightGBM: бюджет 827s, ~248s на пробу
+02:13:39 [I]   tune_1 fold 1/5: rmse=43.11631 (31s) rss=0.4GB avail=1.9GB
+02:14:16 [I]   tune_1 fold 2/5: rmse=41.55729 (36s) rss=0.4GB avail=2.0GB
+02:14:47 [I]   tune_1 fold 3/5: rmse=41.18144 (31s) rss=0.4GB avail=2.0GB
+02:15:21 [I]   tune_1 fold 4/5: rmse=42.50658 (34s) rss=0.4GB avail=2.0GB
+02:15:55 [I]   tune_1 fold 5/5: rmse=39.34664 (33s) rss=0.4GB avail=2.0GB
+02:15:55 [I] tune_1: CV rmse=41.56179 (folds [43.1163, 41.5573, 41.1814, 42.5066, 39.3466]) за 166s
+02:15:55 [I] >>> ПРИНЯТО tune_1: rmse 41.56179 (было 41.56598)
+02:15:55 [I] клиппинг 5 предсказаний в диапазон [1.001, 1043]
+02:15:55 [I] submission.csv записан (tune_1): 22449 строк, колонки ['id', 'site_eui'], mean=84.64
+02:16:33 [I]   tune_2 fold 1/5: rmse=44.84315 (38s) rss=0.4GB avail=2.0GB
+02:17:37 [I]   tune_2 fold 2/5: rmse=43.66036 (64s) rss=0.4GB avail=2.0GB
+02:17:54 [I]   tune_2 fold 3/5: rmse=42.68815 (17s) rss=0.3GB avail=2.0GB
+02:18:40 [I]   tune_2 fold 4/5: rmse=44.40207 (47s) rss=0.4GB avail=2.0GB
+02:19:11 [I]   tune_2 fold 5/5: rmse=40.72099 (31s) rss=0.4GB avail=2.0GB
+02:19:11 [I] tune_2: CV rmse=43.28780 (folds [44.8432, 43.6604, 42.6881, 44.4021, 40.721]) за 197s
+02:19:11 [I] отклонено tune_2: 43.28780 не лучше 41.56179
+02:19:30 [I]   tune_3 fold 1/5: rmse=44.03043 (18s) rss=0.4GB avail=2.0GB
+02:19:59 [I]   tune_3 fold 2/5: rmse=42.92066 (29s) rss=0.4GB avail=2.0GB
+02:20:20 [I]   tune_3 fold 3/5: rmse=42.19329 (21s) rss=0.4GB avail=2.0GB
+02:20:54 [I]   tune_3 fold 4/5: rmse=43.30504 (35s) rss=0.4GB avail=2.0GB
+02:21:19 [I]   tune_3 fold 5/5: rmse=40.10553 (24s) rss=0.4GB avail=2.0GB
+02:21:19 [I] tune_3: CV rmse=42.53217 (folds [44.0304, 42.9207, 42.1933, 43.305, 40.1055]) за 127s
+02:21:19 [I] отклонено tune_3: 42.53217 не лучше 41.56179
+02:21:40 [I]   tune_4 fold 1/5: rmse=43.80495 (21s) rss=0.4GB avail=2.0GB
+02:22:04 [I]   tune_4 fold 2/5: rmse=42.22773 (24s) rss=0.4GB avail=2.0GB
+02:22:26 [I]   tune_4 fold 3/5: rmse=41.78720 (22s) rss=0.4GB avail=2.0GB
+02:22:52 [I]   tune_4 fold 4/5: rmse=43.09249 (26s) rss=0.4GB avail=2.0GB
+02:23:17 [I]   tune_4 fold 5/5: rmse=39.81977 (24s) rss=0.3GB avail=2.1GB
+02:23:17 [I] tune_4: CV rmse=42.16826 (folds [43.8049, 42.2277, 41.7872, 43.0925, 39.8198]) за 118s
+02:23:17 [I] отклонено tune_4: 42.16826 не лучше 41.56179
+02:24:10 [I]   tune_5 fold 1/5: rmse=42.49481 (53s) rss=0.4GB avail=2.1GB
+02:25:03 [I]   tune_5 fold 2/5: rmse=40.97205 (53s) rss=0.4GB avail=2.0GB
+02:25:50 [I]   tune_5 fold 3/5: rmse=40.39059 (47s) rss=0.4GB avail=2.1GB
+02:26:33 [I]   tune_5 fold 4/5: rmse=41.97703 (43s) rss=0.4GB avail=2.0GB
+02:27:02 [I]   tune_5 fold 5/5: rmse=38.60318 (30s) rss=0.4GB avail=2.1GB
+02:27:02 [I] tune_5: CV rmse=40.91015 (folds [42.4948, 40.972, 40.3906, 41.977, 38.6032]) за 226s
+02:27:02 [I] >>> ПРИНЯТО tune_5: rmse 40.91015 (было 41.56179)
+02:27:03 [I] submission.csv записан (tune_5): 22449 строк, колонки ['id', 'site_eui'], mean=85.59
+02:27:03 [I] тюнинг завершён: 5 проб, лучший 40.91015003190712
+02:27:03 [I] === гипотеза fe2: признаки: взаимодействия важных числовых, групповые средние (лимит 546s, rss=0.4GB avail=2.1GB)
+02:27:04 [I] признаки уровня fe2: 129 колонок
+02:28:09 [I]   fe2 fold 1/5: rmse=42.98158 (65s) rss=0.4GB avail=2.0GB
+02:29:32 [I]   fe2 fold 2/5: rmse=41.68505 (83s) rss=0.4GB avail=2.0GB
+02:31:50 [I]   fe2 fold 3/5: rmse=40.66515 (138s) rss=0.4GB avail=1.9GB
+02:33:23 [I]   fe2 fold 4/5: rmse=42.16299 (93s) rss=0.4GB avail=1.9GB
+02:35:03 [I]   fe2 fold 5/5: rmse=38.85189 (100s) rss=0.5GB avail=1.9GB
+02:35:03 [I] fe2: CV rmse=41.29385 (folds [42.9816, 41.685, 40.6652, 42.163, 38.8519]) за 479s
+02:35:03 [I] отклонено fe2: 41.29385 не лучше 40.91015
+02:35:03 [I] LLM[mock] replan -> заготовленный ответ
+02:35:03 [I] === гипотеза xgboost: XGBoost hist (лимит 830s, rss=0.4GB avail=1.9GB)
+02:35:53 [I]   xgboost fold 1/5: rmse=42.54104 (50s) rss=0.4GB avail=1.9GB
+02:36:25 [I]   xgboost fold 2/5: rmse=41.06931 (32s) rss=0.4GB avail=1.9GB
+02:37:05 [I]   xgboost fold 3/5: rmse=40.75562 (40s) rss=0.4GB avail=1.9GB
+02:37:51 [I]   xgboost fold 4/5: rmse=42.02162 (46s) rss=0.4GB avail=1.9GB
+02:38:38 [I]   xgboost fold 5/5: rmse=38.30249 (47s) rss=0.4GB avail=1.9GB
+02:38:38 [I] xgboost: CV rmse=40.96427 (folds [42.541, 41.0693, 40.7556, 42.0216, 38.3025]) за 215s
+02:38:38 [I] отклонено xgboost: 40.96427 не лучше 40.91015
+02:38:38 [I] === гипотеза lgb_big: LightGBM: больше листьев, сильнее регуляризация (лимит 701s, rss=0.4GB avail=1.9GB)
+02:39:16 [I]   lgb_big fold 1/5: rmse=43.69246 (38s) rss=0.4GB avail=2.1GB
+02:40:22 [I]   lgb_big fold 2/5: rmse=42.37859 (66s) rss=0.4GB avail=2.0GB
+02:41:01 [I]   lgb_big fold 3/5: rmse=41.85253 (38s) rss=0.4GB avail=2.0GB
+02:41:42 [I]   lgb_big fold 4/5: rmse=43.14203 (41s) rss=0.4GB avail=2.0GB
+02:42:11 [I]   lgb_big fold 5/5: rmse=39.76205 (29s) rss=0.4GB avail=2.0GB
+02:42:11 [I] lgb_big: CV rmse=42.18738 (folds [43.6925, 42.3786, 41.8525, 43.142, 39.762]) за 213s
+02:42:11 [I] отклонено lgb_big: 42.18738 не лучше 40.91015
+02:42:11 [I] === гипотеза sqrt_target: регрессия на sqrt(target) (лимит 489s, rss=0.4GB avail=2.1GB)
+02:43:35 [I]   sqrt_target fold 1/5: rmse=43.08442 (84s) rss=0.4GB avail=2.0GB
+02:45:00 [I]   sqrt_target fold 2/5: rmse=41.18566 (85s) rss=0.4GB avail=1.9GB
+02:46:42 [I]   sqrt_target fold 3/5: rmse=39.85937 (101s) rss=0.4GB avail=1.9GB
+02:48:07 [I]   sqrt_target fold 4/5: rmse=41.98818 (86s) rss=0.4GB avail=1.9GB
+02:49:55 [I]   sqrt_target fold 5/5: rmse=37.98576 (108s) rss=0.4GB avail=2.0GB
+02:49:55 [I] sqrt_target: CV rmse=40.85886 (folds [43.0844, 41.1857, 39.8594, 41.9882, 37.9858]) за 464s
+02:49:55 [I] >>> ПРИНЯТО sqrt_target: rmse 40.85886 (было 40.91015)
+02:49:55 [I] submission.csv записан (sqrt_target): 22449 строк, колонки ['id', 'site_eui'], mean=80.26
+02:49:55 [I] LLM[mock] replan -> заготовленный ответ
+02:49:55 [I] пропуск lgb_dart_like: нужно ~735s, осталось 492s
+02:49:55 [I] пропуск seeds: нужно ~898s, осталось 492s
+02:49:55 [I] бленд: {'sqrt_target': 0.45, 'tune_5': 0.14, 'xgboost': 0.36, 'fe2': 0.05} -> rmse=40.48343 (лучший одиночный 40.85886)
+02:49:55 [I] клиппинг 1 предсказаний в диапазон [1.001, 1043]
+02:49:56 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=82.91
+02:49:56 [I] клиппинг 1 предсказаний в диапазон [1.001, 1043]
+02:49:56 [I] submission.csv записан (final): 22449 строк, колонки ['id', 'site_eui'], mean=82.91
+02:49:56 [I] LLM[mock] explain -> заготовленный ответ
+02:49:56 [I] объяснение LLM: mock: лучшая модель выбрана по CV, бленд применён при улучшении.
+02:49:56 [I] ИТОГ: type=regression target=site_eui id=id metric=rmse(min) classes=- source=llm+heuristic | best=blend rmse=40.48343 | llm_mode=mock calls=0 prompt_tok=0 completion_tok=0
+02:49:56 [I] завершено за 3648s, submission.csv: есть

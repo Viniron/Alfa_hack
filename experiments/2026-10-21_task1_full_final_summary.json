@@ -1,0 +1,130 @@
+{
+ "task": "type=regression target=site_eui id=id metric=rmse(min) classes=- source=llm+heuristic",
+ "best": "blend",
+ "best_score": 40.483434368919156,
+ "best_config": {
+  "blend": {
+   "sqrt_target": 0.45454545454545453,
+   "tune_5": 0.13636363636363635,
+   "xgboost": 0.36363636363636365,
+   "fe2": 0.045454545454545456
+  }
+ },
+ "experiments": [
+  {
+   "name": "baseline_lgb",
+   "status": "ok",
+   "score": 41.991132794358684,
+   "best_before": null,
+   "elapsed": 66.7
+  },
+  {
+   "name": "log_target",
+   "status": "ok",
+   "score": 43.395649150338116,
+   "best_before": 41.991132794358684,
+   "elapsed": 94.8
+  },
+  {
+   "name": "lgb_full",
+   "status": "ok",
+   "score": 41.69792782337683,
+   "best_before": 41.991132794358684,
+   "elapsed": 211.9
+  },
+  {
+   "name": "fe1",
+   "status": "ok",
+   "score": 41.565982722806275,
+   "best_before": 41.69792782337683,
+   "elapsed": 172.9
+  },
+  {
+   "name": "catboost",
+   "status": "ok",
+   "score": 42.98350973443434,
+   "best_before": 41.565982722806275,
+   "elapsed": 874.5
+  },
+  {
+   "name": "tune_1",
+   "status": "ok",
+   "score": 41.56178985662013,
+   "best_before": 41.565982722806275,
+   "elapsed": 166.0
+  },
+  {
+   "name": "tune_2",
+   "status": "ok",
+   "score": 43.2877972261293,
+   "best_before": 41.56178985662013,
+   "elapsed": 196.6
+  },
+  {
+   "name": "tune_3",
+   "status": "ok",
+   "score": 42.53217077994929,
+   "best_before": 41.56178985662013,
+   "elapsed": 127.4
+  },
+  {
+   "name": "tune_4",
+   "status": "ok",
+   "score": 42.16826231111024,
+   "best_before": 41.56178985662013,
+   "elapsed": 117.7
+  },
+  {
+   "name": "tune_5",
+   "status": "ok",
+   "score": 40.91015003190712,
+   "best_before": 41.56178985662013,
+   "elapsed": 225.6
+  },
+  {
+   "name": "fe2",
+   "status": "ok",
+   "score": 41.29385427837666,
+   "best_before": 40.91015003190712,
+   "elapsed": 479.4
+  },
+  {
+   "name": "xgboost",
+   "status": "ok",
+   "score": 40.96427104996411,
+   "best_before": 40.91015003190712,
+   "elapsed": 215.0
+  },
+  {
+   "name": "lgb_big",
+   "status": "ok",
+   "score": 42.18738292737373,
+   "best_before": 40.91015003190712,
+   "elapsed": 213.0
+  },
+  {
+   "name": "sqrt_target",
+   "status": "ok",
+   "score": 40.858859729846834,
+   "best_before": 40.91015003190712,
+   "elapsed": 463.9
+  },
+  {
+   "name": "lgb_dart_like",
+   "status": "skipped",
+   "note": "нет времени: need=735s"
+  },
+  {
+   "name": "seeds",
+   "status": "skipped",
+   "note": "нет времени: need=898s"
+  },
+  {
+   "name": "blend",
+   "status": "ok",
+   "score": 40.483434368919156
+  }
+ ],
+ "elapsed_sec": 3648,
+ "llm": "llm_mode=mock calls=0 prompt_tok=0 completion_tok=0"
+}

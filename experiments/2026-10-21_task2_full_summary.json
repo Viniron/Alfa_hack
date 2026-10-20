@@ -1,0 +1,74 @@
+{
+ "task": "type=multiclass target=attack_cat id=id metric=macro_f1(max) classes=10 source=llm+heuristic",
+ "best": "blend",
+ "best_score": 0.6602756664233351,
+ "best_config": {
+  "blend": {
+   "fe1": 0.4,
+   "baseline_lgb": 0.08,
+   "fe2": 0.12,
+   "catboost": 0.4
+  }
+ },
+ "experiments": [
+  {
+   "name": "baseline_lgb",
+   "status": "ok",
+   "score": 0.6359810775403087,
+   "best_before": null,
+   "elapsed": 158.5
+  },
+  {
+   "name": "cw_balanced",
+   "status": "ok",
+   "score": 0.6003566849886363,
+   "best_before": 0.6359810775403087,
+   "elapsed": 147.2
+  },
+  {
+   "name": "lgb_full",
+   "status": "ok",
+   "score": 0.6377181814833152,
+   "best_before": 0.6359810775403087,
+   "elapsed": 479.0
+  },
+  {
+   "name": "fe1",
+   "status": "ok",
+   "score": 0.6391693575899902,
+   "best_before": 0.6377181814833152,
+   "elapsed": 484.5
+  },
+  {
+   "name": "catboost",
+   "status": "ok",
+   "score": 0.6176639493420817,
+   "best_before": 0.6391693575899902,
+   "elapsed": 2385.2
+  },
+  {
+   "name": "lgb_tune",
+   "status": "skipped",
+   "note": "нет времени: need=2292s"
+  },
+  {
+   "name": "fe2",
+   "status": "ok",
+   "score": 0.6336476801007693,
+   "best_before": 0.6391693575899902,
+   "elapsed": 804.8
+  },
+  {
+   "name": "blend",
+   "status": "ok",
+   "score": 0.6489884358627374
+  },
+  {
+   "name": "class_weight_tuning",
+   "status": "ok",
+   "score": 0.6602756664233351
+  }
+ ],
+ "elapsed_sec": 4505,
+ "llm": "llm_mode=mock calls=0 prompt_tok=0 completion_tok=0"
+}
