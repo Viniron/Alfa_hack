@@ -17,12 +17,13 @@ import traceback
 from pathlib import Path
 
 os.environ.setdefault("PYTHONIOENCODING", "utf-8")
-os.environ.setdefault("OMP_NUM_THREADS", str(os.cpu_count() or 4))
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from common import LOG, Budget, ExperimentLog, env_int, setup_logging  # noqa: E402
+from common import LOG, Budget, ExperimentLog, env_int, n_jobs, setup_logging  # noqa: E402
+
+os.environ.setdefault("OMP_NUM_THREADS", str(n_jobs()))
 
 START = time.time()
 
@@ -107,7 +108,8 @@ def main(argv: list[str]) -> int:
     reserve = int(min(max(30, total * 0.08), 600, total / 3))
     budget = Budget(total_sec=total, reserve_sec=reserve)
     budget.start = START
-    LOG.info("старт: task=%s budget=%ds reserve=%ds cpu=%s python=%s", task_md, total, reserve, os.cpu_count(), sys.version.split()[0])
+    LOG.info("старт: task=%s budget=%ds reserve=%ds cpu=%s/%s python=%s", task_md, total, reserve, n_jobs(), os.cpu_count(),
+             sys.version.split()[0])
 
     import llm
     from research import Researcher

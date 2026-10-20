@@ -45,8 +45,34 @@ def env_float(name: str, default: float) -> float:
         return default
 
 
-def n_jobs() -> int:
+def available_cpus() -> int:
+    """Число доступных CPU с учётом affinity и cgroup-квоты Docker (--cpus)."""
     cpu = os.cpu_count() or 4
+    try:
+        cpu = min(cpu, len(os.sched_getaffinity(0)))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        pass
+    for path in ("/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/cpu/cpu.cfs_quota_us"):
+        try:
+            with open(path, encoding="utf-8") as f:
+                parts = f.read().split()
+            if path.endswith("cpu.max"):
+                if parts and parts[0] != "max":
+                    quota, period = float(parts[0]), float(parts[1]) if len(parts) > 1 else 100000.0
+                    cpu = min(cpu, max(1, int(round(quota / period))))
+            else:
+                quota = float(parts[0])
+                if quota > 0:
+                    with open("/sys/fs/cgroup/cpu/cpu.cfs_period_us", encoding="utf-8") as f2:
+                        period = float(f2.read().strip() or 100000)
+                    cpu = min(cpu, max(1, int(round(quota / period))))
+        except Exception:  # noqa: BLE001
+            continue
+    return max(1, min(cpu, 32))
+
+
+def n_jobs() -> int:
+    cpu = available_cpus()
     return max(1, min(env_int("N_JOBS", cpu), cpu))
 
 
