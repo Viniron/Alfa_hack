@@ -1,0 +1,28 @@
+# секреты
+.env
+*.key
+
+# данные и артефакты (не в git)
+data/
+experiments/runs/
+*.csv
+!solution/sample_check/*.csv
+submission*.csv
+*.zip
+*.pkl
+*.joblib
+*.parquet
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ОС / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
