@@ -294,6 +294,8 @@ class Researcher:
 
     def model_factor(self, hid: str) -> float:
         """Поправка стоимости: гипотезы на текущей лучшей модели дороже, если это CatBoost/XGBoost."""
+        if hid == "catboost" and self.n_classes > 2:
+            return max(1.0, self.n_classes / 4.0)  # MultiClass в CatBoost дорожает примерно линейно по числу классов
         if hid in ("catboost", "xgboost", "lgb_full", "lgb_big", "lgb_dart_like", "lgb_tune"):
             return 1.0
         m = self.best_cfg.get("model", "lgb") if self.best_cfg else "lgb"
