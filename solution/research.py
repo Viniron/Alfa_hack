@@ -165,8 +165,13 @@ class Researcher:
         if self.best is None:
             return
         try:
+            clip = None
+            if self.spec.task_type == REGRESSION:
+                lo, hi = float(np.min(self.y)), float(np.max(self.y))
+                span = hi - lo
+                clip = (lo - 0.05 * span if lo < 0 else lo, hi + 0.05 * span)
             write_submission(self.spec, self.test, self.best.test_pred, self.sample, self.classes,
-                             class_weights=self.class_weights, tag=tag)
+                             class_weights=self.class_weights, tag=tag, clip_range=clip)
             self.submission_written = True
         except Exception as e:  # noqa: BLE001
             LOG.exception("не удалось записать submission (%s): %s", tag, e)

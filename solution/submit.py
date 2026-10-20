@@ -11,8 +11,10 @@ from task_parser import REGRESSION, TaskSpec
 
 
 def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sample: pd.DataFrame | None,
-                     classes: list | None, class_weights: np.ndarray | None = None, tag: str = "") -> Path:
-    """pred: регрессия — (n,), классификация — вероятности (n,k). Пишет task_dir/submission.csv атомарно."""
+                     classes: list | None, class_weights: np.ndarray | None = None, tag: str = "",
+                     clip_range: tuple[float, float] | None = None) -> Path:
+    """pred: регрессия — (n,), классификация — вероятности (n,k). Пишет task_dir/submission.csv атомарно.
+    clip_range — диапазон таргета train: регрессионные предсказания обрезаются до него (защита от выбросов/отрицательных)."""
     out_path = spec.task_dir / "submission.csv"
     n = len(test)
     if spec.task_type == REGRESSION:
@@ -20,6 +22,12 @@ def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sampl
         if len(values) != n:
             raise ValueError(f"размер предсказаний {len(values)} != {n}")
         values = np.where(np.isfinite(values), values, np.nanmedian(values[np.isfinite(values)]) if np.isfinite(values).any() else 0.0)
+        if clip_range is not None:
+            lo, hi = clip_range
+            n_clip = int(((values < lo) | (values > hi)).sum())
+            if n_clip:
+                LOG.info("клиппинг %d предсказаний в диапазон [%.4g, %.4g]", n_clip, lo, hi)
+            values = np.clip(values, lo, hi)
     else:
         proba = np.asarray(pred, dtype=float)
         if proba.ndim == 1:
