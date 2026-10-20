@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from common import LOG
-from task_parser import REGRESSION, TaskSpec
+from task_parser import BINARY, REGRESSION, TaskSpec
 
 
 def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sample: pd.DataFrame | None,
@@ -30,15 +30,29 @@ def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sampl
             values = np.clip(values, lo, hi)
     else:
         proba = np.asarray(pred, dtype=float)
-        if proba.ndim == 1:
-            idx = proba.astype(int)
+        sample_is_text = sample is not None and len(sample.columns) >= 2 and not pd.api.types.is_numeric_dtype(sample.iloc[:, 1])
+        want_proba = (spec.task_type == BINARY and proba.ndim == 2 and spec.metric in ("roc_auc", "pr_auc", "logloss")
+                      and not sample_is_text)
+        if want_proba:
+            # для AUC/logloss платформа ждёт вероятность положительного класса (classes[1] при сортировке 0<1, no<yes)
+            values = np.clip(proba[:, 1], 0.0, 1.0)
+            LOG.info("бинарная задача с метрикой %s: пишу вероятности класса %r", spec.metric, classes[1] if classes else 1)
         else:
-            if class_weights is not None:
-                proba = proba * class_weights[None, :]
-            idx = proba.argmax(axis=1)
-        if len(idx) != n:
-            raise ValueError(f"размер предсказаний {len(idx)} != {n}")
-        values = np.asarray(classes, dtype=object)[idx]
+            if proba.ndim == 1:
+                idx = proba.astype(int)
+            else:
+                if class_weights is not None:
+                    proba = proba * class_weights[None, :]
+                idx = proba.argmax(axis=1)
+            if len(idx) != n:
+                raise ValueError(f"размер предсказаний {len(idx)} != {n}")
+            values = np.asarray(classes, dtype=object)[idx]
+            # целочисленные метки (0/1) не должны превращаться в 0.0/1.0 из-за NaN в train
+            if sample is not None and len(sample.columns) >= 2 and pd.api.types.is_integer_dtype(sample.iloc[:, 1]):
+                try:
+                    values = pd.to_numeric(pd.Series(values)).round().astype("int64").values
+                except Exception:  # noqa: BLE001
+                    pass
     id_col = spec.id_col
     sub_cols = list(sample.columns) if sample is not None and len(sample.columns) >= 2 else [id_col or "id", spec.target_col]
     sub_id_col, sub_tgt_col = sub_cols[0], sub_cols[1]

@@ -36,12 +36,22 @@ def _try_datetime(s: pd.Series) -> pd.Series | None:
     if not sample.str.contains(r"\d{4}-\d{2}-\d{2}|\d{2}[./]\d{2}[./]\d{4}|\d{4}/\d{2}/\d{2}", regex=True).mean() > 0.8:
         return None
     try:
-        parsed = pd.to_datetime(s, errors="coerce", utc=False)
+        parsed = _to_dt(s)
         if parsed.notna().mean() > 0.8:
             return parsed
     except Exception:  # noqa: BLE001
         return None
     return None
+
+
+def _to_dt(s: pd.Series) -> pd.Series:
+    """Парсинг дат без часового пояса (tz-aware и смешанные смещения приводятся к naive UTC)."""
+    parsed = pd.to_datetime(s, errors="coerce", utc=True)
+    return parsed.dt.tz_localize(None)
+
+
+def _sanitize_name(c: str) -> str:
+    return re.sub(r"[^0-9a-zA-Z_]+", "_", str(c))
 
 
 def detect_types(train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[str],
@@ -156,12 +166,15 @@ class FeatureBuilder:
         for c in self.types.categorical:
             out[c] = self._cat_series(df[c], c)
         for c in self.types.datetime:
-            dt = pd.to_datetime(df[c], errors="coerce")
-            out[f"{c}__year"] = dt.dt.year.astype("float32")
-            out[f"{c}__month"] = dt.dt.month.astype("float32")
-            out[f"{c}__day"] = dt.dt.day.astype("float32")
-            out[f"{c}__dow"] = dt.dt.dayofweek.astype("float32")
-            out[f"{c}__ts"] = ((dt - pd.Timestamp("1970-01-01")).dt.total_seconds() / 86400.0).astype("float32")
+            try:
+                dt = _to_dt(df[c])
+                out[f"{c}__year"] = dt.dt.year.astype("float32")
+                out[f"{c}__month"] = dt.dt.month.astype("float32")
+                out[f"{c}__day"] = dt.dt.day.astype("float32")
+                out[f"{c}__dow"] = dt.dt.dayofweek.astype("float32")
+                out[f"{c}__ts"] = ((dt - pd.Timestamp("1970-01-01")).dt.total_seconds() / 86400.0).astype("float32")
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("datetime-колонка %s пропущена: %s", c, e)
         for c in self.types.text:
             s = df[c].fillna("").astype(str)
             out[f"{c}__len"] = s.str.len().astype("float32")
@@ -193,7 +206,10 @@ class FeatureBuilder:
         return X
 
     def set_important(self, names: list[str]) -> None:
-        self.important = [n for n in names if n in self.types.numeric][:8]
+        """names могут быть очищенными (sanitize_columns) — сопоставляем с исходными числовыми колонками."""
+        by_clean = {_sanitize_name(c): c for c in self.types.numeric}
+        by_clean.update({c: c for c in self.types.numeric})
+        self.important = [by_clean[n] for n in names if n in by_clean][:8]
 
     def _add_fe2(self, X: pd.DataFrame) -> pd.DataFrame:
         imp = getattr(self, "important", None) or [c for c in self.types.numeric][:6]

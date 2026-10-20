@@ -117,7 +117,18 @@ def main(argv: list[str]) -> int:
 
     LOG.info("LLM режим: %s, модель: %s", llm.mode(), llm.model_name())
     task_text = task_md.read_text(encoding="utf-8", errors="ignore")
-    files = locate_files(task_md, task_text)
+    stale = task_dir / "submission.csv"
+    if stale.exists():
+        try:
+            stale.replace(work_dir / "submission_previous.csv")
+            LOG.warning("старый submission.csv перемещён в _agent_work/submission_previous.csv")
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("не удалось убрать старый submission.csv: %s", e)
+    files: dict = {"train": None, "test": None, "sample": None, "dict": None}
+    try:
+        files = locate_files(task_md, task_text)
+    except Exception as e:  # noqa: BLE001
+        LOG.error("поиск файлов упал: %s", e)
     train = test = sample = None
     spec = None
     try:
@@ -133,6 +144,17 @@ def main(argv: list[str]) -> int:
             train = train.sample(n=sub_n, random_state=0).reset_index(drop=True)
             LOG.warning("DEBUG_SUBSAMPLE: train урезан до %d строк", len(train))
         spec = build_spec(task_md, train, test, files, task_text, sample, dict_df)
+        if spec.is_classification() and not sub_n and train[spec.target_col].isna().any() \
+                and not pd.api.types.is_numeric_dtype(train[spec.target_col]):
+            # строки "None"/"NA"/"null" могли быть настоящими метками классов — перечитываем таргет без NA-токенов
+            try:
+                raw = pd.read_csv(files["train"], usecols=[spec.target_col], dtype=str, keep_default_na=False)[spec.target_col]
+                if len(raw) == len(train) and raw.str.strip().ne("").all():
+                    LOG.warning("метки классов вида None/NA восстановлены как строки (%d строк)", int(train[spec.target_col].isna().sum()))
+                    train[spec.target_col] = raw.str.strip().values
+                    spec.classes = sorted(train[spec.target_col].unique().tolist(), key=str)
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("перечитать таргет не удалось: %s", e)
         xlog = ExperimentLog(work_dir / "experiments.jsonl")
         researcher = Researcher(spec, train, test, sample, budget, xlog, task_text)
         try:

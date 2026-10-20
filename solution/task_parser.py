@@ -70,7 +70,7 @@ def _find_csv_mentions(task_text: str, task_dir: Path) -> list[Path]:
     for m in re.finditer(r"[`'\"]?([\w\-./\\]+\.csv)[`'\"]?", task_text):
         rel = m.group(1).strip("`'\"").replace("\\", "/")
         p = (task_dir / rel).resolve()
-        if p.exists() and p not in paths:
+        if p.exists() and p.is_file() and p.name.lower() != "submission.csv" and p not in paths:
             paths.append(p)
     return paths
 
@@ -79,7 +79,7 @@ def _recursive_find(task_dir: Path, name_pattern: str) -> list[Path]:
     out = []
     try:
         for p in task_dir.rglob("*.csv"):
-            if "_agent_work" in p.parts:
+            if "_agent_work" in p.parts or p.name.lower() == "submission.csv":
                 continue
             if re.search(name_pattern, p.name, flags=re.I):
                 out.append(p)
@@ -117,7 +117,15 @@ def locate_files(task_md: Path, task_text: str) -> dict[str, Path | None]:
             ordered = sorted(all_csv, key=lambda p: -sizes[p])
             found["train"] = found["train"] or ordered[0]
             found["test"] = found["test"] or ordered[1]
-    LOG.info("файлы: %s", {k: (str(v.relative_to(task_dir)) if v else None) for k, v in found.items()})
+    def _rel(v: Path | None) -> str | None:
+        if v is None:
+            return None
+        try:
+            return str(v.relative_to(task_dir))
+        except ValueError:
+            return str(v)
+
+    LOG.info("файлы: %s", {k: _rel(v) for k, v in found.items()})
     return found
 
 
@@ -193,6 +201,9 @@ def _infer_type_from_target(y: pd.Series, dtype_hint: str | None, type_hint: str
     if metric in ("rmse", "mae", "mse", "rmsle", "mape", "r2"):
         return REGRESSION
     if type_hint == REGRESSION:
+        return REGRESSION
+    # непрерывный (дробный, много уникальных) таргет — регрессия, что бы ни говорил текст
+    if is_num and not np.allclose(y.values, np.round(y.values)) and nun > max(50, 0.02 * len(y)):
         return REGRESSION
     if type_hint in (BINARY, MULTICLASS):
         return MULTICLASS
@@ -279,6 +290,15 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
         id_col = ""
     metric_hit = _detect_metric(task_text)
     type_hint = _detect_type_hint(task_text)
+
+    def reconcile(task_type: str, metric: str, direction: str) -> tuple[str, str]:
+        cls_metrics = ("macro_f1", "weighted_f1", "f1", "accuracy", "roc_auc", "pr_auc", "logloss")
+        reg_metrics = ("rmse", "mae", "mse", "rmsle", "mape", "r2")
+        if task_type == REGRESSION and metric in cls_metrics:
+            return "rmse", "min"
+        if task_type != REGRESSION and metric in reg_metrics:
+            return ("macro_f1", "max") if task_type == MULTICLASS else ("roc_auc", "max")
+        return metric, direction
     dtype_hint = None
     if dict_df is not None and "dtype" in dict_df.columns:
         row = dict_df.loc[dict_df["feature"] == target_col]
@@ -287,11 +307,7 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
     task_type = _infer_type_from_target(train[target_col], dtype_hint, type_hint, metric_hit[0] if metric_hit else None)
     if metric_hit:
         metric, direction = metric_hit
-        # несовместимые сочетания исправляем
-        if task_type == REGRESSION and metric in ("macro_f1", "weighted_f1", "f1", "accuracy", "roc_auc", "pr_auc", "logloss"):
-            metric, direction = "rmse", "min"
-        if task_type != REGRESSION and metric in ("rmse", "mae", "mse", "rmsle", "mape", "r2"):
-            metric, direction = ("macro_f1", "max") if task_type == MULTICLASS else ("f1", "max")
+        metric, direction = reconcile(task_type, metric, direction)
     else:
         metric, direction = {REGRESSION: ("rmse", "min"), BINARY: ("roc_auc", "max"),
                              MULTICLASS: ("macro_f1", "max")}[task_type]
@@ -324,6 +340,7 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
             if mt in known:
                 metric = mt
                 direction = next(d for _, n, d in METRIC_PATTERNS if n == mt)
+            metric, direction = reconcile(task_type, metric, direction)
             notes = str(ans.get("notes", ""))[:500]
             source = "llm+heuristic"
         except Exception as e:  # noqa: BLE001

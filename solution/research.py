@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 import llm
-from common import LOG, Budget, ExperimentLog, mem_info, n_jobs
+from common import LOG, Budget, ExperimentLog, mem_info, n_jobs, safe_call
 from models import CVResult, ExperimentTimeout, run_cv
 from preprocess import FeatureBuilder, sanitize_columns
 from submit import write_submission
@@ -144,11 +144,12 @@ class Researcher:
                            "folds": [round(s, 5) for s in res.fold_scores]})
             if improved:
                 self.best, self.best_cfg = res, dict(cfg)
-                LOG.info(">>> ПРИНЯТО %s: %s %.5f (было %s)", name, self.spec.metric, res.score,
+                LOG.info(">>> ПРИНЯТО %s: %s %s (было %s)", name, self.spec.metric, f"{res.score:.5f}",
                          f"{best_before:.5f}" if best_before is not None else "-")
                 self.write_best(tag=name)
             else:
-                LOG.info("отклонено %s: %.5f не лучше %.5f", name, res.score, best_before)
+                LOG.info("отклонено %s: %s не лучше %s", name, f"{res.score:.5f}",
+                         f"{best_before:.5f}" if best_before is not None else "-")
             return res
         except ExperimentTimeout as e:
             LOG.warning("таймаут эксперимента %s: %s", name, e)
@@ -226,7 +227,8 @@ class Researcher:
         if ans and isinstance(ans.get("order"), list):
             ids = {h["id"] for h in avail}
             llm_order = [str(x) for x in ans["order"] if str(x) in ids]
-            skip = {str(x) for x in ans.get("skip", []) if isinstance(ans.get("skip"), list)}
+            raw_skip = ans.get("skip")
+            skip = {str(x) for x in raw_skip} if isinstance(raw_skip, list) else set()
             if llm_order:
                 order = llm_order + [h for h in default if h not in llm_order]
                 order = [h for h in order if h not in skip or h in ("lgb_full",)]
@@ -486,7 +488,9 @@ class Researcher:
         self.run_baseline()
         if self.best is None:
             raise RuntimeError("ни один baseline не обучился")
-        order = self.plan()
+        ok, order = safe_call("plan", self.plan)
+        if not ok or not isinstance(order, list):
+            order = list(DEFAULT_ORDER[self.spec.task_type])
         LOG.info("план гипотез: %s", order)
         done = 0
         queue = list(order)
@@ -495,14 +499,16 @@ class Researcher:
                 LOG.info("бюджет исчерпан, прекращаю исследования (%s)", self.budget)
                 break
             hid = queue.pop(0)
-            self.run_hypothesis(hid)
+            safe_call(f"hypothesis:{hid}", self.run_hypothesis, hid)
             done += 1
             if done % 3 == 0 and len(queue) > 1:
-                queue = self.replan(queue)
-        self.run_blend()
-        self.run_class_weight_tuning()
-        self.write_best("final")
-        self.explain()
+                ok, q = safe_call("replan", self.replan, queue)
+                if ok and isinstance(q, list):
+                    queue = q
+        safe_call("blend", self.run_blend)
+        safe_call("class_weight_tuning", self.run_class_weight_tuning)
+        safe_call("write_final", self.write_best, "final")
+        safe_call("explain", self.explain)
 
     def explain(self) -> None:
         summary = {"task": self.spec.describe(), "best": self.best.name if self.best else None,

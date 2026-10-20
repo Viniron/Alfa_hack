@@ -22,7 +22,14 @@ def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42)
             LOG.warning("редкий класс (%d объектов) — число фолдов снижено до %d", min_count, n_splits)
         skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
         try:
-            return list(skf.split(np.zeros(n), y))
+            folds = list(skf.split(np.zeros(n), y))
+            # классы из 1 объекта: добавляем их в train каждого фолда, иначе бустинги падают на unseen labels
+            cnt = pd.Series(y).map(counts).values
+            rare = np.flatnonzero(cnt < 2)
+            if len(rare):
+                LOG.warning("классы из одного объекта (%d) добавлены в train всех фолдов", len(rare))
+                folds = [(np.union1d(tr, rare), va) for tr, va in folds]
+            return folds
         except ValueError as e:
             LOG.warning("StratifiedKFold не удался (%s) — KFold", e)
     kf = KFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -73,11 +80,15 @@ def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray) -> float:
             return float(skm.roc_auc_score(y_true, labels))
         if spec.task_type == BINARY:
             return float(skm.roc_auc_score(y_true, proba[:, 1]))
-        return float(skm.roc_auc_score(y_true, proba, multi_class="ovr", average="macro"))
+        present = [j for j in np.unique(y_true) if 0 < (y_true == j).sum() < len(y_true)]
+        return float(np.mean([skm.roc_auc_score(y_true == j, proba[:, j]) for j in present])) if present else 0.5
     if m == "pr_auc":
         if proba is None:
             return float(skm.average_precision_score(y_true, labels))
-        return float(skm.average_precision_score(y_true, proba[:, 1] if spec.task_type == BINARY else proba))
+        if spec.task_type == BINARY:
+            return float(skm.average_precision_score(y_true, proba[:, 1]))
+        present = [j for j in np.unique(y_true) if (y_true == j).any()]
+        return float(np.mean([skm.average_precision_score(y_true == j, proba[:, j]) for j in present])) if present else 0.0
     if m == "logloss":
         if proba is None:
             return 99.0
@@ -101,17 +112,26 @@ def labels_from_proba(proba: np.ndarray, class_weights: np.ndarray | None = None
     return proba.argmax(axis=1)
 
 
-def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_rounds: int = 3) -> tuple[np.ndarray, float]:
+def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_rounds: int = 3,
+                       time_limit: float = 120.0) -> tuple[np.ndarray, float]:
     """Координатный подбор множителей вероятностей классов под метрику (macro F1 и т.п.) по OOF.
-    Возвращает (веса, метрика с весами)."""
+    Возвращает (веса, метрика с весами). Ограничен по времени."""
+    import time
+
+    deadline = time.time() + time_limit
     k = proba.shape[1]
     w = np.ones(k)
     base = score(spec, y_true, labels_from_proba(proba, w))
     best = base
     grid = [0.3, 0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 3.0, 5.0]
+    if k * len(y_true) > 5e6:
+        grid = [0.5, 1.0, 2.0]
     for _ in range(n_rounds):
         improved = False
         for j in range(k):
+            if time.time() > deadline:
+                LOG.info("подбор весов классов остановлен по времени")
+                break
             cur = w[j]
             best_v = cur
             for g in grid:

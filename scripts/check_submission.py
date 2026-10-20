@@ -13,9 +13,9 @@ def main() -> int:
     if len(sys.argv) < 3:
         print(__doc__)
         return 2
-    sub = pd.read_csv(sys.argv[1])
-    sample = pd.read_csv(sys.argv[2])
-    train = pd.read_csv(sys.argv[3]) if len(sys.argv) > 3 else None
+    sub = pd.read_csv(sys.argv[1], keep_default_na=False, na_values=[""])
+    sample = pd.read_csv(sys.argv[2], keep_default_na=False, na_values=[""])
+    train = pd.read_csv(sys.argv[3], keep_default_na=False, na_values=[""]) if len(sys.argv) > 3 else None
     ok = True
 
     def fail(msg):

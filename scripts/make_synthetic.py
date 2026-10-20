@@ -101,3 +101,27 @@ write_task("bin_f1_missing", tr, te, "label",
            "Файлы: `train.csv`, `test.csv`, `sample_submission.csv` (в корне).\n",
            sample=pd.DataFrame({"id": te["id"], "label": 0}), subdir=".")
 print("готово")
+
+# 6. бинарная с ROC-AUC, числовой sample_submission (ждут вероятности), даты с часовым поясом, метки классов "None"/"NA"
+n = 4000
+df = base_features(n)
+df["ts"] = [f"2024-0{rng.integers(1, 9)}-{rng.integers(10, 28)}T{rng.integers(10, 23)}:00:00Z" for _ in range(n)]
+score_ = 1.5 * df["x1"] + 0.4 * (df["cat_b"] == "A") + rng.normal(scale=0.8, size=n)
+df["target"] = np.where(score_ > 0.5, 1, 0)
+tr, te = df.iloc[:3000].copy(), df.iloc[3000:].drop(columns=["target"]).copy()
+write_task("bin_auc_tz", tr, te, "target",
+           "# Вероятность события\n\nБинарная классификация. Таргет `target` (0/1). Метрика ROC AUC.\n"
+           "Файлы: `d/train.csv`, `d/test.csv`, `d/sample_submission.csv`. В ответе `id,target` — вероятность класса 1.\n",
+           sample=pd.DataFrame({"id": te["id"], "target": 0.5}), subdir="d")
+
+# 7. мультикласс, где одна из меток — строка "None" (pandas читает её как NaN), другая "NA"
+n = 2500
+df = base_features(n)
+lab = np.where(df["x1"] > 0.8, "High", np.where(df["x1"] < -0.8, "None", "NA"))
+df["level"] = lab
+tr, te = df.iloc[:1800].copy(), df.iloc[1800:].drop(columns=["level"]).copy()
+write_task("multi_none_label", tr, te, "level",
+           "# Уровень\n\nМногоклассовая классификация, таргет `level` (High / NA / None). Метрика macro F1.\n"
+           "Файлы `train.csv`, `test.csv`, `sample_submission.csv` рядом с task.md.\n",
+           sample=pd.DataFrame({"id": te["id"], "level": "NA"}), subdir=".")
+print("готово (7 задач)")
