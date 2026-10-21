@@ -36,9 +36,20 @@ def main() -> int:
                         return 1
     if OUT.exists():
         OUT.unlink()
+    # в архив кладём код без комментариев и docstring'ов (в репозитории они остаются)
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from strip_comments import clean
+
+    clean_dir = DIST / "clean"
+    clean_dir.mkdir(exist_ok=True)
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in files:
-            zf.write(p, arcname=p.name)  # плоско, только имя файла
+            if p.suffix == ".py":
+                code = clean(p.read_text(encoding="utf-8"))
+                (clean_dir / p.name).write_text(code, encoding="utf-8")
+                zf.writestr(p.name, code)  # плоско, только имя файла
+            else:
+                zf.write(p, arcname=p.name)
     size = OUT.stat().st_size
     print(f"OK: {OUT} ({size/1024:.1f} KB)")
     with zipfile.ZipFile(OUT) as zf:
