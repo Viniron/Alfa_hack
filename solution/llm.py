@@ -20,7 +20,7 @@ _CALLS = 0
 _FAILS = 0
 MAX_CALLS = env_int("LLM_MAX_CALLS", 15)
 MAX_FAILS = 3
-TIMEOUT = 60.0
+TIMEOUT = 120.0  # рассуждающая модель может думать ~60 с над планом
 USAGE: dict[str, int] = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
 
@@ -79,9 +79,14 @@ def extract_json(text: str) -> dict[str, Any] | None:
     return None
 
 
+REASONING_HEADROOM = env_int("LLM_REASONING_HEADROOM", 3000)  # Qwen3 тратит до ~2500 completion-токенов на рассуждения
+
+
 def ask_json(purpose: str, system: str, user: str, mock_answer: dict[str, Any] | None = None,
              max_tokens: int = 1200) -> dict[str, Any] | None:
-    """Запрос к LLM с ответом строго в JSON. None → использовать эвристику."""
+    """Запрос к LLM с ответом строго в JSON. None → использовать эвристику.
+    max_tokens — на сам ответ; к нему добавляется запас на скрытые рассуждения модели (reasoning_content).
+    Если ответ обрезан по длине — один повтор с удвоенным лимитом."""
     global _CALLS, _FAILS
     m = mode()
     if m == "off":
@@ -92,6 +97,7 @@ def ask_json(purpose: str, system: str, user: str, mock_answer: dict[str, Any] |
     if _CALLS >= MAX_CALLS or _FAILS >= MAX_FAILS:
         LOG.info("LLM: лимит вызовов/ошибок исчерпан, эвристика (%s)", purpose)
         return None
+    limit = max_tokens + REASONING_HEADROOM
     for attempt in range(2):
         _CALLS += 1
         USAGE["calls"] += 1
@@ -99,22 +105,29 @@ def ask_json(purpose: str, system: str, user: str, mock_answer: dict[str, Any] |
             t0 = time.time()
             resp = _client().chat.completions.create(
                 model=model_name(),
-                messages=[{"role": "system", "content": system + "\nОтвечай ТОЛЬКО одним JSON-объектом без пояснений."},
+                messages=[{"role": "system", "content": system + "\nОтвечай ТОЛЬКО одним JSON-объектом без пояснений. "
+                           "Думай кратко."},
                           {"role": "user", "content": user}],
                 temperature=0.1,
-                max_tokens=max_tokens,
+                max_tokens=limit,
             )
-            text = resp.choices[0].message.content or ""
+            choice = resp.choices[0]
+            text = choice.message.content or ""
+            finish = getattr(choice, "finish_reason", None)
             try:
                 USAGE["prompt_tokens"] += int(resp.usage.prompt_tokens or 0)
                 USAGE["completion_tokens"] += int(resp.usage.completion_tokens or 0)
             except Exception:  # noqa: BLE001
                 pass
             obj = extract_json(text)
-            LOG.info("LLM[real] %s: %.1fs, json=%s", purpose, time.time() - t0, obj is not None)
+            LOG.info("LLM[real] %s: %.1fs, finish=%s, json=%s, tokens=%s", purpose, time.time() - t0, finish,
+                     obj is not None, getattr(resp.usage, "completion_tokens", "?"))
             if obj is not None:
                 return obj
             LOG.warning("LLM ответ без JSON (%s): %s", purpose, text[:200].replace("\n", " "))
+            if finish == "length":
+                limit *= 2  # обрезано рассуждениями — повторяем с удвоенным лимитом
+                continue
         except Exception as e:  # noqa: BLE001
             _FAILS += 1
             msg = str(e)

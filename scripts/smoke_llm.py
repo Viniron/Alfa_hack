@@ -30,7 +30,7 @@ ans = llm.ask_json(
     "smoke",
     "Ты ассистент. Верни JSON.",
     'Верни JSON вида {"ok": true, "task_type": "regression", "metric": "rmse"} и ничего больше.',
-    max_tokens=100,
+    max_tokens=200,
 )
 print(f"ответ за {time.time() - t:.1f}s:", ans)
 print(llm.usage_summary())

@@ -24,6 +24,13 @@ def main() -> int:
     ap.add_argument("--only", default="")
     ap.add_argument("--src", default=str(ROOT / "data" / "private_like"))
     args = ap.parse_args()
+    if args.llm == "real":
+        try:
+            from dotenv import load_dotenv
+
+            load_dotenv(ROOT / ".env", override=False)  # ключ только в окружении процесса, не печатается
+        except Exception as e:  # noqa: BLE001
+            print("python-dotenv не найден:", e)
     tasks = sorted(p for p in Path(args.src).iterdir() if (p / "task.md").exists())
     if args.only:
         tasks = [t for t in tasks if args.only in t.name]

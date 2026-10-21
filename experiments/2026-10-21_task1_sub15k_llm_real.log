@@ -1,0 +1,96 @@
+03:18:48 [I] старт: task=C:\Users\Vaint\alfa_runs\t1_llm\task.md budget=480s reserve=38s cpu=4/4 python=3.12.10
+03:18:51 [I] LLM режим: real, модель: qwen/qwen3.8-27b
+03:18:51 [I] файлы: {'train': 'regression\\participants\\train.csv', 'test': 'regression\\participants\\test.csv', 'sample': 'regression\\participants\\sample_submission.csv', 'dict': 'regression\\participants\\data_dictionary.csv'}
+03:18:53 [I] train (53308, 64), test (22449, 63), sample (22449, 2)
+03:18:53 [W] DEBUG_SUBSAMPLE: train урезан до 15000 строк
+03:19:04 [I] LLM[real] task_spec: 11.0s, finish=stop, json=True, tokens=304
+03:19:04 [I] спецификация: type=regression target=site_eui id=id metric=rmse(min) classes=- source=llm+heuristic
+03:19:04 [I] заметки LLM: Положительный таргет, вероятно асимметричный: рассмотреть log1p/обратное преобразование. Учитывать building_class и facility_type, так как здания разных назначений не сравнимы напрямую. Есть пропуски в year_built и energy_star_rating. Валидацию лучше делать с учётом Year_Factor/State_Factor, чтобы избежать утечки по годам/регионам.
+03:19:05 [I] типы: numeric=59 categorical=3 datetime=0 text=0 dropped=0 []
+03:19:05 [I] профиль данных: {"n_train": 15000, "n_test": 22449, "n_features": 62, "n_numeric": 59, "n_categorical": 3, "n_datetime": 0, "n_text": 0, "dropped": {}, "missing_share": 0.04121505376344086, "high_cardinality_cats": {"facility_type": 60}, "target": {"min": 1.001169302, "median": 76.338331665, "mean": 83.23004833618288, "max": 970.3885864, "std": 58.65314636459736, "skew": 4.992518238933546, "nonneg": true}}
+03:19:05 [I] признаки уровня base: 62 колонок
+03:19:08 [I]   baseline_lgb fold 1/5: rmse=42.36290 (3s) rss=0.2GB avail=1.7GB
+03:19:10 [I]   baseline_lgb fold 2/5: rmse=48.95117 (2s) rss=0.2GB avail=1.7GB
+03:19:14 [I]   baseline_lgb fold 3/5: rmse=51.06102 (4s) rss=0.2GB avail=1.7GB
+03:19:17 [I]   baseline_lgb fold 4/5: rmse=47.13185 (2s) rss=0.2GB avail=1.7GB
+03:19:19 [I]   baseline_lgb fold 5/5: rmse=42.33519 (2s) rss=0.2GB avail=1.7GB
+03:19:19 [I] baseline_lgb: CV rmse=46.50105 (folds [42.3629, 48.9512, 51.061, 47.1318, 42.3352]) за 14s
+03:19:19 [I] >>> ПРИНЯТО baseline_lgb: rmse 46.50105 (было -)
+03:19:19 [I] submission.csv записан (baseline_lgb): 22449 строк, колонки ['id', 'site_eui'], mean=82.45
+03:19:19 [I] топ признаков: {'energy_star_rating': 32979792.0, 'facility_type': 32153477.4, 'year_built': 13384151.6, 'floor_area': 12439624.5, 'ELEVATION': 2992193.2, 'building_class': 1861533.5, 'days_with_fog': 1508379.3, 'State_Factor': 1185237.2, 'january_min_temp_c': 1021027.4, 'october_avg_temp_c': 834559.3}
+03:20:20 [W] LLM ошибка (plan, попытка 1): Request timed out.
+03:21:21 [I] LLM[real] plan: 59.5s, finish=stop, json=True, tokens=2728
+03:21:21 [I] план от LLM: ['log_target', 'lgb_full', 'fe1', 'lgb_big', 'fe2', 'xgboost', 'catboost', 'lgb_dart_like', 'seeds'] (Сильный skew -> log1p; базовый LGBM, частоты/missing и регуляризация; затем групповые средние, XGB/CatBoost; skip sqrt и дорогой Optuna.)
+03:21:21 [I] план гипотез: ['log_target', 'lgb_full', 'fe1', 'lgb_big', 'fe2', 'xgboost', 'catboost', 'lgb_dart_like', 'seeds']
+03:21:21 [I] === гипотеза log_target: регрессия на log1p(target) с обратным преобразованием (лимит 120s, rss=0.2GB avail=2.0GB)
+03:21:24 [I]   log_target fold 1/5: rmse=41.75061 (3s) rss=0.2GB avail=2.2GB
+03:21:26 [I]   log_target fold 2/5: rmse=50.30861 (2s) rss=0.2GB avail=2.1GB
+03:21:27 [I]   log_target fold 3/5: rmse=52.49801 (1s) rss=0.2GB avail=2.1GB
+03:21:28 [I]   log_target fold 4/5: rmse=47.49917 (1s) rss=0.2GB avail=2.2GB
+03:21:30 [I]   log_target fold 5/5: rmse=43.24451 (1s) rss=0.2GB avail=2.2GB
+03:21:30 [I] log_target: CV rmse=47.23636 (folds [41.7506, 50.3086, 52.498, 47.4992, 43.2445]) за 9s
+03:21:30 [I] отклонено log_target: 47.23636 не лучше 46.50105
+03:21:30 [I] === гипотеза lgb_full: LightGBM с меньшим learning_rate и ранней остановкой (лимит 120s, rss=0.2GB avail=2.2GB)
+03:21:34 [I]   lgb_full fold 1/5: rmse=42.00496 (4s) rss=0.2GB avail=2.2GB
+03:21:38 [I]   lgb_full fold 2/5: rmse=48.84381 (4s) rss=0.2GB avail=2.2GB
+03:21:41 [I]   lgb_full fold 3/5: rmse=50.78335 (3s) rss=0.2GB avail=2.3GB
+03:21:47 [I]   lgb_full fold 4/5: rmse=46.78131 (6s) rss=0.2GB avail=2.3GB
+03:21:52 [I]   lgb_full fold 5/5: rmse=42.46137 (5s) rss=0.2GB avail=2.3GB
+03:21:52 [I] lgb_full: CV rmse=46.30452 (folds [42.005, 48.8438, 50.7834, 46.7813, 42.4614]) за 23s
+03:21:52 [I] >>> ПРИНЯТО lgb_full: rmse 46.30452 (было 46.50105)
+03:21:52 [I] submission.csv записан (lgb_full): 22449 строк, колонки ['id', 'site_eui'], mean=82.29
+03:21:52 [I] === гипотеза fe1: признаки: частоты категорий, индикаторы пропусков (лимит 120s, rss=0.2GB avail=2.3GB)
+03:21:53 [I] признаки уровня fe1: 72 колонок
+03:22:01 [I]   fe1 fold 1/5: rmse=41.53861 (8s) rss=0.3GB avail=2.3GB
+03:22:09 [I]   fe1 fold 2/5: rmse=48.65847 (8s) rss=0.3GB avail=2.3GB
+03:22:15 [I]   fe1 fold 3/5: rmse=50.49447 (6s) rss=0.3GB avail=2.3GB
+03:22:24 [I]   fe1 fold 4/5: rmse=46.42573 (8s) rss=0.3GB avail=2.3GB
+03:22:31 [I]   fe1 fold 5/5: rmse=42.41157 (8s) rss=0.3GB avail=2.3GB
+03:22:31 [I] fe1: CV rmse=46.03669 (folds [41.5386, 48.6585, 50.4945, 46.4257, 42.4116]) за 38s
+03:22:31 [I] >>> ПРИНЯТО fe1: rmse 46.03669 (было 46.30452)
+03:22:31 [I] submission.csv записан (fe1): 22449 строк, колонки ['id', 'site_eui'], mean=82.36
+03:22:40 [I] LLM[real] replan: 8.2s, finish=stop, json=True, tokens=1685
+03:22:40 [I] перепланирование LLM: ['fe2', 'lgb_big', 'xgboost', 'catboost', 'lgb_dart_like'] (fe2 продолжает успешное направление feature engineering после fe1; lgb_big проверяет ёмкость модели; xgboost и catboost дают альтернативные модели; lgb_dart_like — дополнительный эксперимент, если ост)
+03:22:40 [I] === гипотеза fe2: признаки: взаимодействия важных числовых, групповые средние (лимит 120s, rss=0.3GB avail=2.3GB)
+03:22:40 [I] признаки уровня fe2: 129 колонок
+03:22:54 [I]   fe2 fold 1/5: rmse=41.69995 (14s) rss=0.3GB avail=2.2GB
+03:23:07 [I]   fe2 fold 2/5: rmse=48.78689 (13s) rss=0.3GB avail=2.2GB
+03:23:15 [I]   fe2 fold 3/5: rmse=50.35902 (8s) rss=0.3GB avail=2.2GB
+03:23:22 [I]   fe2 fold 4/5: rmse=46.65391 (6s) rss=0.3GB avail=2.2GB
+03:23:29 [I]   fe2 fold 5/5: rmse=42.09041 (8s) rss=0.3GB avail=2.2GB
+03:23:29 [I] fe2: CV rmse=46.05055 (folds [41.6999, 48.7869, 50.359, 46.6539, 42.0904]) за 49s
+03:23:29 [I] отклонено fe2: 46.05055 не лучше 46.03669
+03:23:29 [I] === гипотеза lgb_big: LightGBM: больше листьев, сильнее регуляризация (лимит 96s, rss=0.3GB avail=2.2GB)
+03:23:39 [I]   lgb_big fold 1/5: rmse=41.84283 (10s) rss=0.3GB avail=2.2GB
+03:23:46 [I]   lgb_big fold 2/5: rmse=48.99540 (7s) rss=0.3GB avail=2.2GB
+03:23:51 [I]   lgb_big fold 3/5: rmse=50.70673 (5s) rss=0.3GB avail=2.2GB
+03:23:59 [I]   lgb_big fold 4/5: rmse=46.56752 (8s) rss=0.3GB avail=2.2GB
+03:24:07 [I]   lgb_big fold 5/5: rmse=42.35759 (8s) rss=0.3GB avail=2.2GB
+03:24:07 [I] lgb_big: CV rmse=46.22822 (folds [41.8428, 48.9954, 50.7067, 46.5675, 42.3576]) за 38s
+03:24:07 [I] отклонено lgb_big: 46.22822 не лучше 46.03669
+03:24:07 [I] === гипотеза xgboost: XGBoost hist (лимит 74s, rss=0.3GB avail=2.2GB)
+03:24:11 [I]   xgboost fold 1/5: rmse=42.11425 (4s) rss=0.3GB avail=2.2GB
+03:24:17 [I]   xgboost fold 2/5: rmse=47.86917 (5s) rss=0.3GB avail=2.2GB
+03:24:20 [I]   xgboost fold 3/5: rmse=50.24791 (4s) rss=0.3GB avail=2.2GB
+03:24:25 [I]   xgboost fold 4/5: rmse=45.11421 (4s) rss=0.3GB avail=2.2GB
+03:24:31 [I]   xgboost fold 5/5: rmse=42.36642 (6s) rss=0.3GB avail=2.2GB
+03:24:31 [I] xgboost: CV rmse=45.65112 (folds [42.1142, 47.8692, 50.2479, 45.1142, 42.3664]) за 24s
+03:24:31 [I] >>> ПРИНЯТО xgboost: rmse 45.65112 (было 46.03669)
+03:24:31 [I] submission.csv записан (xgboost): 22449 строк, колонки ['id', 'site_eui'], mean=82.17
+03:24:34 [I] LLM[real] replan: 2.9s, finish=stop, json=True, tokens=326
+03:24:34 [I] пропуск catboost: нужно ~113s, осталось 96s
+03:24:34 [I] === гипотеза lgb_dart_like: LightGBM: мелкие деревья, малый lr, много итераций (лимит 57s, rss=0.3GB avail=2.4GB)
+03:24:41 [I]   lgb_dart_like fold 1/5: rmse=41.18133 (7s) rss=0.3GB avail=2.4GB
+03:24:48 [I]   lgb_dart_like fold 2/5: rmse=48.85056 (7s) rss=0.3GB avail=2.3GB
+03:24:52 [I]   lgb_dart_like fold 3/5: rmse=50.49867 (4s) rss=0.3GB avail=2.3GB
+03:24:58 [I]   lgb_dart_like fold 4/5: rmse=46.76009 (6s) rss=0.3GB avail=2.3GB
+03:25:01 [I]   lgb_dart_like fold 5/5: rmse=42.14425 (3s) rss=0.3GB avail=2.3GB
+03:25:01 [I] lgb_dart_like: CV rmse=46.03268 (folds [41.1813, 48.8506, 50.4987, 46.7601, 42.1442]) за 27s
+03:25:01 [I] отклонено lgb_dart_like: 46.03268 не лучше 45.65112
+03:25:01 [I] бленд: {'xgboost': 0.56, 'fe2': 0.22, 'lgb_big': 0.22} -> rmse=45.32298 (лучший одиночный 45.65112)
+03:25:01 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=82.13
+03:25:01 [I] submission.csv записан (final): 22449 строк, колонки ['id', 'site_eui'], mean=82.13
+03:25:08 [I] LLM[real] explain: 6.8s, finish=stop, json=True, tokens=251
+03:25:08 [I] объяснение LLM: Итоговое решение — ансамбль из xgboost, fe2 и lgb_big с весами примерно 0.56, 0.22 и 0.22. Лучше всего сработали feature engineering fe1/fe2 и переход на xgboost, который дал лучший одиночный результат. Блендинг дополнительно снизил RMSE до 45.32, объединив сильные стороны разных моделей. Catboost не был использован из-за нехватки времени.
+03:25:08 [I] ИТОГ: type=regression target=site_eui id=id metric=rmse(min) classes=- source=llm+heuristic | best=blend rmse=45.32298 | llm_mode=real calls=6 prompt_tok=7615 completion_tok=5294
+03:25:08 [I] завершено за 380s, submission.csv: есть

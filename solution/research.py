@@ -231,7 +231,8 @@ class Researcher:
             skip = {str(x) for x in raw_skip} if isinstance(raw_skip, list) else set()
             if llm_order:
                 order = llm_order + [h for h in default if h not in llm_order]
-                order = [h for h in order if h not in skip or h in ("lgb_full",)]
+                # "skip" от LLM — не исключение, а конец очереди: дешёвые гипотезы всё равно проверим, если хватит времени
+                order = [h for h in order if h not in skip] + [h for h in order if h in skip]
                 LOG.info("план от LLM: %s (%s)", order, str(ans.get("reason", ""))[:200])
         return order
 
@@ -252,7 +253,8 @@ class Researcher:
         ids = set(queue)
         order = [str(x) for x in ans["order"] if str(x) in ids]
         skip = {str(x) for x in (ans.get("skip") or []) if str(x) in ids}
-        new_queue = [h for h in order if h not in skip] + [h for h in queue if h not in order and h not in skip]
+        new_queue = ([h for h in order if h not in skip] + [h for h in queue if h not in order and h not in skip]
+                     + [h for h in queue if h in skip])
         if new_queue != queue:
             LOG.info("перепланирование LLM: %s (%s)", new_queue, str(ans.get("reason", ""))[:200])
             self.xlog.add({"name": "replan", "status": "ok", "note": str(ans.get("reason", ""))[:200], "order": new_queue})
