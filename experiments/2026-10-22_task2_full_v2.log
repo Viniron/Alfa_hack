@@ -1,0 +1,130 @@
+23:09:53 [I] старт: task=C:\Users\Vaint\alfa_runs\t2_v2full\task.md budget=5400s reserve=432s cpu=4/4 python=3.12.10
+23:09:56 [I] LLM режим: off, модель: qwen/qwen3.8-27b
+23:09:56 [I] файлы: {'train': 'multiclass\\participants\\train.csv', 'test': 'multiclass\\participants\\test.csv', 'sample': 'multiclass\\participants\\sample_submission.csv', 'dict': 'multiclass\\participants\\data_dictionary.csv'}
+23:09:57 [I] train (87670, 44), test (41166, 43), sample (41166, 2)
+23:09:57 [I] спецификация: type=multiclass target=attack_cat id=id metric=macro_f1(max) classes=10 time_col=None source=heuristic
+23:09:58 [I] типы: numeric=38 categorical=3 datetime=0 text=0 dropped=1 [('ct_ftp_cmd', 'duplicate')]
+23:09:58 [I] профиль данных: {"n_train": 87670, "n_test": 41166, "n_features": 41, "n_numeric": 38, "n_categorical": 3, "n_datetime": 0, "n_text": 0, "dropped": {"ct_ftp_cmd": "duplicate"}, "missing_share": 0.0, "high_cardinality_cats": {"proto": 133}, "target": {"n_classes": 10, "class_share": {"Normal": 0.3194, "Generic": 0.2281, "Exploits": 0.1904, "Fuzzers": 0.1037, "DoS": 0.0699, "Reconnaissance": 0.0598, "Analysis": 0.0114, "Backdoor": 0.01, "Shellcode": 0.0065, "Worms": 0.0007}, "imbalance_ratio": 430.7692307692308}}
+23:11:21 [I] ключ сущности: ['sbytes', 'ct_srv_dst'] | train-строк с соседями 93.3%, test-строк с известной сущностью 86.1%
+23:11:22 [I] признаки уровня base: 41 колонок
+23:11:38 [I] adversarial validation: AUC=0.882, признаки сдвига ['ct_dst_src_ltm', 'ct_dst_sport_ltm', 'sbytes', 'ct_srv_src', 'ct_srv_dst']
+23:11:38 [I] метрика CV взвешена по похожести на тест (веса 0.30..3.00)
+23:12:09 [I]   baseline_lgb fold 1/5: macro_f1=0.66474 (32s) rss=0.3GB avail=1.6GB
+23:12:42 [I]   baseline_lgb fold 2/5: macro_f1=0.68719 (32s) rss=0.3GB avail=1.8GB
+23:13:08 [I]   baseline_lgb fold 3/5: macro_f1=0.68985 (26s) rss=0.3GB avail=1.8GB
+23:13:50 [I]   baseline_lgb fold 4/5: macro_f1=0.68960 (42s) rss=0.3GB avail=1.7GB
+23:14:34 [I]   baseline_lgb fold 5/5: macro_f1=0.64604 (43s) rss=0.3GB avail=2.0GB
+23:14:34 [I] baseline_lgb: CV macro_f1=0.67598 (folds [0.6647, 0.6872, 0.6898, 0.6896, 0.646]) за 176s
+23:14:34 [I] >>> ПРИНЯТО baseline_lgb: macro_f1 0.67598 (было -)
+23:14:34 [I] submission.csv записан (baseline_lgb): 41166 строк, колонки ['id', 'attack_cat']
+23:14:34 [I] топ признаков: {'sttl': 107585.3, 'service': 88538.3, 'proto': 87239.7, 'sbytes': 82897.0, 'smean': 79379.8, 'ct_dst_sport_ltm': 62546.5, 'ct_dst_src_ltm': 36604.4, 'dmean': 35921.9, 'ct_srv_dst': 31377.3, 'ct_state_ttl': 26900.7}
+23:14:34 [I] план гипотез: ['cw_balanced', 'cw_sqrt', 'lgb_full', 'entity_te', 'fe1', 'xgboost', 'lgb_tune', 'catboost', 'fe2', 'lgb_big', 'lgb_dart_like', 'seeds']
+23:14:34 [I] === гипотеза cw_balanced: веса классов balanced (под Macro F1) (лимит 1241s, rss=0.3GB avail=2.0GB)
+23:15:11 [I]   cw_balanced fold 1/5: macro_f1=0.62166 (37s) rss=0.3GB avail=2.0GB
+23:15:44 [I]   cw_balanced fold 2/5: macro_f1=0.64840 (33s) rss=0.3GB avail=1.9GB
+23:16:22 [I]   cw_balanced fold 3/5: macro_f1=0.65185 (38s) rss=0.3GB avail=1.9GB
+23:16:58 [I]   cw_balanced fold 4/5: macro_f1=0.63965 (36s) rss=0.3GB avail=1.9GB
+23:17:40 [I]   cw_balanced fold 5/5: macro_f1=0.61388 (41s) rss=0.3GB avail=1.9GB
+23:17:40 [I] cw_balanced: CV macro_f1=0.63458 (folds [0.6217, 0.6484, 0.6518, 0.6396, 0.6139]) за 186s
+23:17:40 [I] отклонено cw_balanced: 0.63458 не лучше 0.67598
+23:17:40 [I] пропуск cw_sqrt: конфигурация совпадает с лучшей
+23:17:40 [I] === гипотеза lgb_full: LightGBM с меньшим learning_rate и ранней остановкой (лимит 1241s, rss=0.3GB avail=1.9GB)
+23:19:31 [I]   lgb_full fold 1/5: macro_f1=0.67296 (112s) rss=0.3GB avail=2.3GB
+23:20:58 [I]   lgb_full fold 2/5: macro_f1=0.67893 (86s) rss=0.4GB avail=2.2GB
+23:22:12 [I]   lgb_full fold 3/5: macro_f1=0.69468 (74s) rss=0.4GB avail=2.1GB
+23:23:16 [I]   lgb_full fold 4/5: macro_f1=0.67961 (64s) rss=0.4GB avail=2.2GB
+23:24:21 [I]   lgb_full fold 5/5: macro_f1=0.64597 (65s) rss=0.4GB avail=2.2GB
+23:24:21 [I] lgb_full: CV macro_f1=0.67496 (folds [0.673, 0.6789, 0.6947, 0.6796, 0.646]) за 402s
+23:24:21 [I] отклонено lgb_full: 0.67496 не лучше 0.67598
+23:24:21 [I] === гипотеза entity_te: история таргета по повторяющейся сущности (здание/клиент): среднее, последнее значение, число наблюдений (лимит 1266s, rss=0.3GB avail=2.2GB)
+23:24:53 [I]   entity_te fold 1/5: macro_f1=0.67864 (31s) rss=0.4GB avail=2.2GB
+23:25:21 [I]   entity_te fold 2/5: macro_f1=0.68989 (28s) rss=0.4GB avail=2.1GB
+23:25:54 [I]   entity_te fold 3/5: macro_f1=0.70898 (33s) rss=0.4GB avail=2.0GB
+23:26:17 [I]   entity_te fold 4/5: macro_f1=0.70248 (23s) rss=0.4GB avail=2.1GB
+23:26:44 [I]   entity_te fold 5/5: macro_f1=0.65410 (27s) rss=0.4GB avail=2.0GB
+23:26:44 [I] entity_te: CV macro_f1=0.68526 (folds [0.6786, 0.6899, 0.709, 0.7025, 0.6541]) за 142s
+23:26:44 [I] >>> ПРИНЯТО entity_te: macro_f1 0.68526 (было 0.67598)
+23:26:44 [I] submission.csv записан (entity_te): 41166 строк, колонки ['id', 'attack_cat']
+23:26:44 [I] === гипотеза fe1: признаки: частоты категорий, индикаторы пропусков (лимит 1169s, rss=0.4GB avail=2.0GB)
+23:26:45 [I] признаки уровня fe1: 45 колонок
+23:27:20 [I]   fe1 fold 1/5: macro_f1=0.67958 (36s) rss=0.4GB avail=1.8GB
+23:27:48 [I]   fe1 fold 2/5: macro_f1=0.71204 (27s) rss=0.4GB avail=1.9GB
+23:28:08 [I]   fe1 fold 3/5: macro_f1=0.70981 (20s) rss=0.4GB avail=1.9GB
+23:28:38 [I]   fe1 fold 4/5: macro_f1=0.69724 (30s) rss=0.4GB avail=1.9GB
+23:29:00 [I]   fe1 fold 5/5: macro_f1=0.66509 (22s) rss=0.4GB avail=1.9GB
+23:29:01 [I] fe1: CV macro_f1=0.69215 (folds [0.6796, 0.712, 0.7098, 0.6972, 0.6651]) за 136s
+23:29:01 [I] >>> ПРИНЯТО fe1: macro_f1 0.69215 (было 0.68526)
+23:29:01 [I] submission.csv записан (fe1): 41166 строк, колонки ['id', 'attack_cat']
+23:29:01 [I] === гипотеза xgboost: XGBoost hist (лимит 1461s, rss=0.4GB avail=1.9GB)
+23:31:05 [I]   xgboost fold 1/5: macro_f1=0.68295 (125s) rss=0.5GB avail=1.8GB
+23:33:41 [I]   xgboost fold 2/5: macro_f1=0.68647 (156s) rss=0.5GB avail=1.7GB
+23:35:38 [I]   xgboost fold 3/5: macro_f1=0.69679 (117s) rss=0.5GB avail=1.9GB
+23:37:45 [I]   xgboost fold 4/5: macro_f1=0.69418 (126s) rss=0.5GB avail=1.9GB
+23:39:38 [I]   xgboost fold 5/5: macro_f1=0.66042 (113s) rss=0.5GB avail=2.0GB
+23:39:38 [I] xgboost: CV macro_f1=0.68454 (folds [0.683, 0.6865, 0.6968, 0.6942, 0.6604]) за 638s
+23:39:38 [I] отклонено xgboost: 0.68454 не лучше 0.69215
+23:39:39 [I] === тюнинг LightGBM: бюджет 1273s, ~664s на пробу
+23:40:06 [I]   tune_2 fold 1/5: macro_f1=0.67634 (27s) rss=0.5GB avail=1.9GB
+23:40:42 [I]   tune_2 fold 2/5: macro_f1=0.70202 (37s) rss=0.5GB avail=1.9GB
+23:41:16 [I]   tune_2 fold 3/5: macro_f1=0.71393 (33s) rss=0.5GB avail=1.9GB
+23:41:53 [I]   tune_2 fold 4/5: macro_f1=0.70048 (37s) rss=0.5GB avail=1.8GB
+23:42:31 [I]   tune_2 fold 5/5: macro_f1=0.67391 (38s) rss=0.5GB avail=1.9GB
+23:42:31 [I] tune_2: CV macro_f1=0.69295 (folds [0.6763, 0.702, 0.7139, 0.7005, 0.6739]) за 172s
+23:42:31 [I] >>> ПРИНЯТО tune_2: macro_f1 0.69295 (было 0.69215)
+23:42:31 [I] submission.csv записан (tune_2): 41166 строк, колонки ['id', 'attack_cat']
+23:43:56 [I]   tune_3 fold 1/5: macro_f1=0.69038 (85s) rss=0.5GB avail=2.0GB
+23:45:16 [I]   tune_3 fold 2/5: macro_f1=0.68141 (80s) rss=0.5GB avail=2.0GB
+23:47:32 [I]   tune_3 fold 3/5: macro_f1=0.71197 (136s) rss=0.4GB avail=2.1GB
+23:48:54 [I]   tune_3 fold 4/5: macro_f1=0.69806 (82s) rss=0.4GB avail=2.4GB
+23:50:16 [I]   tune_3 fold 5/5: macro_f1=0.65982 (82s) rss=0.4GB avail=2.4GB
+23:50:16 [I] tune_3: CV macro_f1=0.68847 (folds [0.6904, 0.6814, 0.712, 0.6981, 0.6598]) за 465s
+23:50:16 [I] отклонено tune_3: 0.68847 не лучше 0.69295
+23:50:58 [I]   tune_4 fold 1/5: macro_f1=0.69455 (41s) rss=0.4GB avail=2.4GB
+23:51:38 [I]   tune_4 fold 2/5: macro_f1=0.70583 (40s) rss=0.4GB avail=2.5GB
+23:52:24 [I]   tune_4 fold 3/5: macro_f1=0.70211 (46s) rss=0.4GB avail=2.4GB
+23:53:11 [I]   tune_4 fold 4/5: macro_f1=0.70438 (47s) rss=0.4GB avail=2.5GB
+23:54:04 [I]   tune_4 fold 5/5: macro_f1=0.66920 (53s) rss=0.4GB avail=2.5GB
+23:54:04 [I] tune_4: CV macro_f1=0.69429 (folds [0.6946, 0.7058, 0.7021, 0.7044, 0.6692]) за 228s
+23:54:04 [I] >>> ПРИНЯТО tune_4: macro_f1 0.69429 (было 0.69295)
+23:54:04 [I] submission.csv записан (tune_4): 41166 строк, колонки ['id', 'attack_cat']
+23:55:29 [I]   tune_5 fold 1/5: macro_f1=0.68530 (85s) rss=0.4GB avail=2.5GB
+23:56:41 [I]   tune_5 fold 2/5: macro_f1=0.67654 (71s) rss=0.4GB avail=2.4GB
+23:58:01 [I]   tune_5 fold 3/5: macro_f1=0.71210 (80s) rss=0.4GB avail=2.3GB
+23:59:25 [I]   tune_5 fold 4/5: macro_f1=0.70458 (84s) rss=0.4GB avail=2.4GB
+00:01:02 [I]   tune_5 fold 5/5: macro_f1=0.66680 (97s) rss=0.4GB avail=2.5GB
+00:01:02 [I] tune_5: CV macro_f1=0.68993 (folds [0.6853, 0.6765, 0.7121, 0.7046, 0.6668]) за 418s
+00:01:02 [I] отклонено tune_5: 0.68993 не лучше 0.69429
+00:01:02 [I] тюнинг завершён: 5 проб, лучший 0.6942935159394089
+00:01:02 [I] пропуск catboost: нужно ~3805s, осталось 1899s
+00:01:02 [I] === гипотеза fe2: признаки: взаимодействия важных числовых, групповые средние (лимит 1139s, rss=0.3GB avail=2.5GB)
+00:01:03 [I] признаки уровня fe2: 102 колонок
+00:01:57 [I]   fe2 fold 1/5: macro_f1=0.69844 (54s) rss=0.5GB avail=2.4GB
+00:02:53 [I]   fe2 fold 2/5: macro_f1=0.70734 (56s) rss=0.5GB avail=2.3GB
+00:03:34 [I]   fe2 fold 3/5: macro_f1=0.70845 (41s) rss=0.5GB avail=2.4GB
+00:04:31 [I]   fe2 fold 4/5: macro_f1=0.70057 (57s) rss=0.5GB avail=2.4GB
+00:05:21 [I]   fe2 fold 5/5: macro_f1=0.66534 (49s) rss=0.5GB avail=2.7GB
+00:05:21 [I] fe2: CV macro_f1=0.69465 (folds [0.6984, 0.7073, 0.7084, 0.7006, 0.6653]) за 258s
+00:05:21 [I] >>> ПРИНЯТО fe2: macro_f1 0.69465 (было 0.69429)
+00:05:21 [I] submission.csv записан (fe2): 41166 строк, колонки ['id', 'attack_cat']
+00:05:21 [I] === гипотеза lgb_big: LightGBM: больше листьев, сильнее регуляризация (лимит 984s, rss=0.5GB avail=2.7GB)
+00:07:13 [I]   lgb_big fold 1/5: macro_f1=0.68983 (113s) rss=0.5GB avail=2.7GB
+00:09:07 [I]   lgb_big fold 2/5: macro_f1=0.70982 (113s) rss=0.5GB avail=2.7GB
+00:10:55 [I]   lgb_big fold 3/5: macro_f1=0.70887 (108s) rss=0.5GB avail=2.6GB
+00:12:47 [I]   lgb_big fold 4/5: macro_f1=0.70329 (112s) rss=0.6GB avail=2.7GB
+00:14:57 [I]   lgb_big fold 5/5: macro_f1=0.66914 (130s) rss=0.4GB avail=2.8GB
+00:14:57 [I] lgb_big: CV macro_f1=0.69516 (folds [0.6898, 0.7098, 0.7089, 0.7033, 0.6691]) за 576s
+00:14:57 [I] >>> ПРИНЯТО lgb_big: macro_f1 0.69516 (было 0.69465)
+00:14:57 [I] submission.csv записан (lgb_big): 41166 строк, колонки ['id', 'attack_cat']
+00:14:57 [I] пропуск lgb_dart_like: нужно ~1118s, осталось 1064s
+00:14:57 [I] пропуск seeds: нужно ~1367s, осталось 1064s
+00:15:16 [I] бленд: {'lgb_big': 0.3, 'fe2': 0.18, 'tune_4': 0.15, 'tune_2': 0.12, 'tune_5': 0.24} -> macro_f1=0.69997 (лучший одиночный 0.69516)
+00:15:16 [I] submission.csv записан (blend): 41166 строк, колонки ['id', 'attack_cat']
+00:15:31 [I] подбор весов классов: 0.69997 -> 0.71298, w=[0.7, 1.4, 2.0, 1.2, 0.85, 7.5, 1.0, 0.7, 1.0, 0.85]
+00:17:13 [I] оценка долей классов в тесте (EM): {'Analysis': 0.0581, 'Backdoor': 0.0239, 'DoS': 0.0348, 'Exploits': 0.1493, 'Fuzzers': 0.1025, 'Generic': 0.2322, 'Normal': 0.3567, 'Reconnaissance': 0.0164, 'Shellcode': 0.0222, 'Worms': 0.0038}
+00:17:13 [I] коррекция на сдвиг долей классов: множители [2.0, 1.55, 0.71, 0.89, 0.99, 1.01, 1.06, 0.52, 1.85, 2.0]
+00:17:13 [I] submission.csv записан (class_weights): 41166 строк, колонки ['id', 'attack_cat']
+00:17:14 [I] submission.csv записан (after_plan): 41166 строк, колонки ['id', 'attack_cat']
+00:17:32 [I] бленд: {'lgb_big': 0.3, 'fe2': 0.18, 'tune_4': 0.15, 'tune_2': 0.12, 'tune_5': 0.24} -> macro_f1=0.69997 (лучший одиночный 0.69516)
+00:17:32 [I] submission.csv записан (final): 41166 строк, колонки ['id', 'attack_cat']
+00:17:32 [I] ИТОГ: type=multiclass target=attack_cat id=id metric=macro_f1(max) classes=10 time_col=None source=heuristic | best=blend macro_f1=0.69997 | llm_mode=off calls=0 prompt_tok=0 completion_tok=0
+00:17:32 [I] завершено за 4059s, submission.csv: есть
