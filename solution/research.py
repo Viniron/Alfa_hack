@@ -398,15 +398,36 @@ class Researcher:
         m = self.best_cfg.get("model", "lgb") if self.best_cfg else "lgb"
         return {"cb": 2.5, "xgb": 1.5}.get(m, 1.0)
 
-    def prune_results(self, keep: int = 10) -> None:
-        """Держим в памяти только лучшие результаты (OOF+test у каждого)."""
+    def _protected_names(self) -> set[str]:
+        """Результаты, которые нельзя выбрасывать: лучший, участники лучшего бленда, лучший в каждом семействе моделей."""
+        keep: set[str] = set()
+        if self.best is not None:
+            keep.add(self.best.name)
+            keep |= set((self.best.config.get("blend") or {}).keys())
+        for fam in ("lgb", "xgb", "cb", "linear"):
+            fam_res = [r for r in self.results.values() if r.config.get("model") == fam and "blend" not in r.config]
+            if fam_res:
+                keep.add(min(fam_res, key=lambda r: r.score if self.spec.direction == "min" else -r.score).name)
+        return keep
+
+    def prune_results(self, keep: int = 16) -> None:
+        """Держим в памяти только лучшие результаты (OOF+test у каждого), не трогая защищённые."""
         if len(self.results) <= keep:
             return
+        protected = self._protected_names()
         ranked = sorted(self.results.values(), key=lambda r: r.score if self.spec.direction == "min" else -r.score)
         for r in ranked[keep:]:
-            if self.best is not None and r is self.best:
+            if r.name in protected:
                 continue
             self.results.pop(r.name, None)
+
+    def _best_cfg_of_family(self, fam: str) -> dict[str, Any] | None:
+        fam_res = [r for r in self.results.values() if r.config.get("model") == fam and "blend" not in r.config
+                   and "seeds" not in r.config and np.isfinite(r.score)]
+        if not fam_res:
+            return None
+        best = min(fam_res, key=lambda r: r.score if self.spec.direction == "min" else -r.score)
+        return dict(best.config)
 
     def run_hypothesis(self, hid: str) -> None:
         h = next((x for x in HYPOTHESES if x["id"] == hid), None)
@@ -500,10 +521,11 @@ class Researcher:
     def _cfg_sig(cfg: dict[str, Any]) -> str:
         return json.dumps({k: v for k, v in cfg.items() if k not in ("seed", "seeds", "blend")}, sort_keys=True, default=str)
 
-    def run_seeds(self, seeds: tuple[int, ...] = (7, 2024)) -> None:
+    def run_seeds(self, seeds: tuple[int, ...] = (7, 2024), cfg: dict[str, Any] | None = None) -> None:
         if self.best is None or not self.best_cfg:
             return
-        base = dict(self.best_cfg)
+        base = dict(cfg) if cfg else dict(self.best_cfg)
+        base.pop("seed", None)
         if base.get("model") not in ("lgb", "xgb", "cb"):
             return
         sig = self._cfg_sig(base)
@@ -511,11 +533,12 @@ class Researcher:
             need = 1.1 * self.t_full * (2.5 if base.get("model") == "cb" else 1.0)
             if not self.budget.has(need):
                 break
-            if f"seed_{s}" in self.results:
+            name = f"seed_{base.get('model', 'lgb')}_{s}"
+            if name in self.results:
                 continue
-            cfg = {**base, "seed": s}
+            cfg_s = {**base, "seed": s}
             limit = min(self.budget.remaining_for_research() * 0.5, need * 1.5)
-            self.experiment(f"seed_{s}", cfg, time_limit=limit)
+            self.experiment(name, cfg_s, time_limit=limit)
         # усредняем все результаты с той же конфигурацией (разные сиды)
         same = [r for r in self.results.values() if "blend" not in r.config and "seeds" not in r.config
                 and self._cfg_sig(r.config) == sig and np.isfinite(r.score)]
@@ -526,9 +549,10 @@ class Researcher:
             LOG.info("усреднение по сидам %s: %.5f", names, sc)
             best_single = min(same, key=lambda r: r.score if self.spec.direction == "min" else -r.score)
             if is_better(self.spec, sc, best_single.score):
-                res = CVResult(name="seed_avg", oof=oof, test_pred=np.mean([r.test_pred for r in same], axis=0), fold_scores=[],
+                avg_name = f"seed_avg_{base.get('model', 'lgb')}"
+                res = CVResult(name=avg_name, oof=oof, test_pred=np.mean([r.test_pred for r in same], axis=0), fold_scores=[],
                                score=sc, elapsed=0.0, config={**base, "seeds": names})
-                self.results["seed_avg"] = res
+                self.results[avg_name] = res
                 if is_better(self.spec, sc, self.best.score):
                     self.best = res
                     self.xlog.add({"name": "seed_avg", "status": "ok", "score": sc, "improved": True, "config": res.config})
@@ -546,7 +570,12 @@ class Researcher:
         w_m = None if self.score_weight is None else self.score_weight[m]
         # отбираем до 6 лучших различных результатов
         cands.sort(key=lambda r: r.score if self.spec.direction == "min" else -r.score)
-        cands = cands[:6]
+        protected = self._protected_names()
+        top = cands[:8]
+        for r in cands[8:]:
+            if r.name in protected:
+                top.append(r)
+        cands = top
         spec = self.spec
         oofs = [c.oof for c in cands]
         tests = [c.test_pred for c in cands]
@@ -690,21 +719,25 @@ class Researcher:
         safe_call("explain", self.explain)
 
     def run_extra_time(self) -> None:
-        """Пока остаётся время: продолжаем тюнинг лучшей конфигурации и усредняем новые сиды."""
+        """Пока остаётся время: тюнинг LightGBM, новые сиды для лучшей конфигурации каждого семейства моделей, бленд."""
         rounds = 0
         stale = 0
-        while self.budget.has(2.0 * self.t_full) and rounds < 8:
+        while self.budget.has(2.0 * self.t_full) and rounds < 12:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
-            if self.best_cfg.get("model") == "lgb" and self.budget.has(3.0 * self.t_full):
+            if self.budget.has(3.0 * self.t_full) and rounds % 2 == 1:
                 safe_call("extra_tuning", self.run_tuning, True)
-            safe_call("extra_seeds", self.run_seeds, (100 + 2 * rounds, 101 + 2 * rounds))
+            for fam in ("lgb", "xgb", "cb"):
+                cfg = self._best_cfg_of_family(fam)
+                if cfg is None or not self.budget.has(2.0 * self.t_full):
+                    continue
+                safe_call(f"extra_seeds_{fam}", self.run_seeds, (100 + rounds,), cfg)
             safe_call("extra_blend", self.run_blend)
             if self.best is not None and before is not None and not is_better(self.spec, self.best.score, before, 1e-6):
                 stale += 1
-                if stale >= 2:
-                    LOG.info("два раунда без улучшения — заканчиваю")
+                if stale >= 3:
+                    LOG.info("три раунда без улучшения — заканчиваю")
                     break
             else:
                 stale = 0
