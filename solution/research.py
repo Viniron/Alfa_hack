@@ -20,7 +20,7 @@ from models import CVResult, ExperimentTimeout, masked_score, oof_mask, run_cv
 from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
 from task_parser import BINARY, MULTICLASS, REGRESSION, TaskSpec
-from validation import is_better, make_folds, score, tune_class_weights
+from validation import adversarial_weights, estimate_test_priors, is_better, make_folds, score, tune_class_weights
 
 # ----------------------------------------------------------------- банк гипотез
 # cost — ориентировочная стоимость относительно быстрого baseline (×t0)
@@ -97,6 +97,7 @@ class Researcher:
         self.context_cols: list[str] = []
         self.refit_full = False
         self.cw_for: str | None = None  # для какого результата подобраны веса классов
+        self.score_weight: np.ndarray | None = None  # веса строк в метрике (adversarial validation)
         self._study = None
         self._study_sig = None
 
@@ -154,10 +155,24 @@ class Researcher:
                 self.profile["context_cols_all"] = len(self.context_cols_all)
         except Exception as e:  # noqa: BLE001
             LOG.warning("поиск контекстных признаков не удался: %s", e)
+        # adversarial validation: если тест заметно отличается от train, метрика взвешивается по «похожести на тест»
+        if not spec.time_col:
+            try:
+                Xb, Xtb = self.features("base")
+                w, auc, top = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs)
+                self.profile["adversarial_auc"] = round(auc, 3)
+                self.profile["shift_features"] = top[:5]
+                LOG.info("adversarial validation: AUC=%.3f, признаки сдвига %s", auc, top[:5])
+                if w is not None:
+                    self.score_weight = w
+                    LOG.info("метрика CV взвешена по похожести на тест (веса %.2f..%.2f)", w.min(), w.max())
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("adversarial validation не удалась: %s", e)
         self.lag_cols: list[str] = []
         if self.entity is not None and self.entity.key and spec.time_col:
             try:
-                self.lag_cols = self.entity.choose_lag_cols(self.fb.types.numeric)
+                ctx = set(self.context_cols_all or self.context_cols)
+                self.lag_cols = self.entity.choose_lag_cols([c for c in self.fb.types.numeric if c not in ctx])
             except Exception as e:  # noqa: BLE001
                 LOG.warning("выбор лагов не удался: %s", e)
 
@@ -191,7 +206,7 @@ class Researcher:
             res = run_cv(name, cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt, self.folds, self.spec,
                          target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
                          time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes,
-                         extra_fn=extra_fn, refit_full=self.refit_full)
+                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight)
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
@@ -506,7 +521,7 @@ class Researcher:
                 and self._cfg_sig(r.config) == sig and np.isfinite(r.score)]
         if len(same) > 1:
             oof = np.mean([r.oof for r in same], axis=0)
-            sc = masked_score(self.spec, self.y, oof)
+            sc = masked_score(self.spec, self.y, oof, self.score_weight)
             names = [r.name for r in same]
             LOG.info("усреднение по сидам %s: %.5f", names, sc)
             best_single = min(same, key=lambda r: r.score if self.spec.direction == "min" else -r.score)
@@ -528,6 +543,7 @@ class Researcher:
             return
         m = oof_mask(cands[0].oof)
         y_m = self.y[m]
+        w_m = None if self.score_weight is None else self.score_weight[m]
         # отбираем до 6 лучших различных результатов
         cands.sort(key=lambda r: r.score if self.spec.direction == "min" else -r.score)
         cands = cands[:6]
@@ -549,7 +565,7 @@ class Researcher:
                     if w.sum() <= 0:
                         continue
                     blend = sum(wi * o[m] for wi, o in zip(w, oofs)) / w.sum()
-                    s = score(spec, y_m, blend)
+                    s = score(spec, y_m, blend, w_m)
                     if is_better(spec, s, best_s, 1e-5):
                         best_s, best_v, improved = s, g, True
                 w[j] = best_v
@@ -578,14 +594,68 @@ class Researcher:
         if self.cw_for == self.best.name:
             return
         m = oof_mask(self.best.oof)
-        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m])
+        sw = None if self.score_weight is None else self.score_weight[m]
+        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m], sample_weight=sw)
         if is_better(self.spec, s, self.best.score, 1e-4):
             self.class_weights, self.cw_for = w, self.best.name
             self.xlog.add({"name": "class_weight_tuning", "status": "ok", "score": s, "improved": True,
                            "config": {"for": self.best.name, "weights": np.round(w, 3).tolist()}})
-            self.write_best("class_weights")
         else:
             self.class_weights, self.cw_for = None, None
+        self.apply_prior_shift()
+        self.write_best("class_weights")
+
+    def _quick_unweighted_test_proba(self) -> np.ndarray | None:
+        """Быстрая модель без весов классов на всём train: её вероятности на тесте нужны для оценки долей классов."""
+        try:
+            import lightgbm as lgb
+
+            X, Xt = self.features(self.best_cfg.get("level", "base") if self.best_cfg else "base")
+            drop = [_sanitize_name(c) for c in (self.best_cfg.get("drop_features") or [])] if self.best_cfg else []
+            if drop:
+                X, Xt = X.drop(columns=drop, errors="ignore"), Xt.drop(columns=drop, errors="ignore")
+            clf = lgb.LGBMClassifier(n_estimators=300, learning_rate=0.08, num_leaves=63, subsample=0.8, subsample_freq=1,
+                                     colsample_bytree=0.8, verbose=-1, n_jobs=self.n_jobs, random_state=42)
+            clf.fit(X, self.y)
+            proba = np.asarray(clf.predict_proba(Xt), dtype=float)
+            if proba.shape[1] != self.n_classes:
+                return None
+            return proba
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("быстрая модель для оценки долей классов не удалась: %s", e)
+            return None
+
+    def apply_prior_shift(self) -> None:
+        """Сдвиг долей классов между train и тестом (label shift): оцениваем доли в тесте EM-алгоритмом по
+        вероятностям лучшей модели и наполовину (корень из отношения) корректируем множители классов."""
+        if self.best is None or self.spec.task_type == REGRESSION or self.best.test_pred.ndim != 2:
+            return
+        if self.spec.metric not in ("macro_f1", "weighted_f1", "f1", "accuracy"):
+            return
+        try:
+            prior_tr = np.bincount(self.y, minlength=self.n_classes) / len(self.y)
+            proba_te = self._quick_unweighted_test_proba()
+            if proba_te is None:
+                return
+            prior_te = estimate_test_priors(proba_te, prior_tr)
+            soft = proba_te.mean(axis=0)
+            # защита от вырождения EM: оценка не может уходить от train-долей больше чем в 5 раз и от «мягких» долей — в 3 раза
+            prior_te = np.clip(prior_te, prior_tr / 5, prior_tr * 5)
+            prior_te = np.clip(prior_te, soft / 3, soft * 3)
+            prior_te = prior_te / prior_te.sum()
+            ratio = prior_te / np.clip(prior_tr, 1e-9, None)
+            LOG.info("оценка долей классов в тесте (EM): %s", {str(c): round(float(p), 4) for c, p in zip(self.classes, prior_te)})
+            self.profile["test_prior_est"] = {str(c): round(float(p), 4) for c, p in zip(self.classes, prior_te)}
+            if ratio.max() < 1.5 and ratio.min() > 1 / 1.5:
+                LOG.info("доли классов в тесте близки к train — коррекция не нужна")
+                return
+            adj = np.clip(np.sqrt(ratio), 0.5, 2.0)
+            base_w = self.class_weights if (self.class_weights is not None and self.cw_for == self.best.name) else np.ones(self.n_classes)
+            self.class_weights, self.cw_for = base_w * adj, self.best.name
+            LOG.info("коррекция на сдвиг долей классов: множители %s", np.round(adj, 2).tolist())
+            self.xlog.add({"name": "prior_shift", "status": "ok", "config": {"adj": np.round(adj, 3).tolist()}})
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("коррекция сдвига долей классов не удалась: %s", e)
 
     # ------------------------------------------------------------- главный цикл
     def run(self) -> None:

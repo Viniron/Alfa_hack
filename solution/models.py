@@ -290,17 +290,18 @@ def oof_mask(oof: np.ndarray) -> np.ndarray:
     return ~np.isnan(oof if oof.ndim == 1 else oof[:, 0])
 
 
-def masked_score(spec: TaskSpec, y: np.ndarray, oof: np.ndarray) -> float:
+def masked_score(spec: TaskSpec, y: np.ndarray, oof: np.ndarray, sample_weight: np.ndarray | None = None) -> float:
     m = oof_mask(oof)
     if not m.any():
         return float("nan")
-    return score(spec, y[m], oof[m])
+    return score(spec, y[m], oof[m], None if sample_weight is None else sample_weight[m])
 
 
 def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, y: np.ndarray,
            X_test: pd.DataFrame, folds: list[tuple[np.ndarray, np.ndarray]], spec: TaskSpec,
            target_tf: str = "none", class_weight: str | None = None, time_limit: float = 600.0,
-           n_jobs: int = 4, seed: int = 42, n_classes: int = 1, extra_fn=None, refit_full: bool = False) -> CVResult:
+           n_jobs: int = 4, seed: int = 42, n_classes: int = 1, extra_fn=None, refit_full: bool = False,
+           score_weight: np.ndarray | None = None) -> CVResult:
     """extra_fn(tr_idx, va_idx) -> (extra_tr, extra_va, extra_test): фолд-зависимые признаки (история сущности).
     refit_full: после CV обучить модель на всём train (итераций = среднее лучших по фолдам) и предсказать тест ею,
     а не средним по фолдам — нужно, когда валидация «вперёд по времени» и последние периоды важнее всего."""
@@ -341,7 +342,7 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
             pva, pte = tf.inverse(pva), tf.inverse(pte)
         oof[va] = pva
         test_pred += pte / n_folds
-        fs = score(spec, y[va], pva)
+        fs = score(spec, y[va], pva, None if score_weight is None else score_weight[va])
         fold_scores.append(fs)
         if imp is not None:
             imps.append(imp)
@@ -372,7 +373,7 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
             del model
         except Exception as e:  # noqa: BLE001
             LOG.warning("  %s refit не удался (%s) — тест предсказан средним по фолдам", name, e)
-    total = masked_score(spec, y, oof)
+    total = masked_score(spec, y, oof, score_weight)
     importances = None
     if imps:
         importances = pd.concat(imps, axis=1).mean(axis=1).sort_values(ascending=False)

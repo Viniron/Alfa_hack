@@ -62,26 +62,32 @@ def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42,
     return list(kf.split(np.zeros(n)))
 
 
-def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray) -> float:
-    """pred: регрессия — (n,), классификация — вероятности (n, k) или метки (n,)."""
+def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray, sample_weight: np.ndarray | None = None) -> float:
+    """pred: регрессия — (n,), классификация — вероятности (n, k) или метки (n,).
+    sample_weight — веса строк (например, «похожесть на тест» из adversarial validation)."""
     m = spec.metric
+    w = None if sample_weight is None else np.asarray(sample_weight, dtype=float)
     if spec.task_type == REGRESSION:
         y_true = np.asarray(y_true, dtype=float)
         pred = np.asarray(pred, dtype=float)
+
+        def wmean(v: np.ndarray) -> float:
+            return float(np.average(v, weights=w)) if w is not None else float(np.mean(v))
+
         if m == "rmse":
-            return float(np.sqrt(np.mean((y_true - pred) ** 2)))
+            return float(np.sqrt(wmean((y_true - pred) ** 2)))
         if m == "mse":
-            return float(np.mean((y_true - pred) ** 2))
+            return wmean((y_true - pred) ** 2)
         if m == "mae":
-            return float(np.mean(np.abs(y_true - pred)))
+            return wmean(np.abs(y_true - pred))
         if m == "rmsle":
-            return float(np.sqrt(np.mean((np.log1p(np.clip(y_true, 0, None)) - np.log1p(np.clip(pred, 0, None))) ** 2)))
+            return float(np.sqrt(wmean((np.log1p(np.clip(y_true, 0, None)) - np.log1p(np.clip(pred, 0, None))) ** 2)))
         if m == "mape":
             denom = np.where(np.abs(y_true) < 1e-9, 1e-9, np.abs(y_true))
-            return float(np.mean(np.abs(y_true - pred) / denom))
+            return wmean(np.abs(y_true - pred) / denom)
         if m == "r2":
-            return float(skm.r2_score(y_true, pred))
-        return float(np.sqrt(np.mean((y_true - pred) ** 2)))
+            return float(skm.r2_score(y_true, pred, sample_weight=w))
+        return float(np.sqrt(wmean((y_true - pred) ** 2)))
     # классификация
     pred = np.asarray(pred)
     if pred.ndim == 2:
@@ -92,34 +98,85 @@ def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray) -> float:
         labels = pred.astype(int)
     y_true = np.asarray(y_true).astype(int)
     if m == "macro_f1":
-        return float(skm.f1_score(y_true, labels, average="macro"))
+        return float(skm.f1_score(y_true, labels, average="macro", sample_weight=w))
     if m == "weighted_f1":
-        return float(skm.f1_score(y_true, labels, average="weighted"))
+        return float(skm.f1_score(y_true, labels, average="weighted", sample_weight=w))
     if m == "f1":
         if spec.task_type == BINARY:
-            return float(skm.f1_score(y_true, labels))
-        return float(skm.f1_score(y_true, labels, average="macro"))
+            return float(skm.f1_score(y_true, labels, sample_weight=w))
+        return float(skm.f1_score(y_true, labels, average="macro", sample_weight=w))
     if m == "accuracy":
-        return float(skm.accuracy_score(y_true, labels))
+        return float(skm.accuracy_score(y_true, labels, sample_weight=w))
     if m == "roc_auc":
         if proba is None:
-            return float(skm.roc_auc_score(y_true, labels))
+            return float(skm.roc_auc_score(y_true, labels, sample_weight=w))
         if spec.task_type == BINARY:
-            return float(skm.roc_auc_score(y_true, proba[:, 1]))
+            return float(skm.roc_auc_score(y_true, proba[:, 1], sample_weight=w))
         present = [j for j in np.unique(y_true) if 0 < (y_true == j).sum() < len(y_true)]
-        return float(np.mean([skm.roc_auc_score(y_true == j, proba[:, j]) for j in present])) if present else 0.5
+        return float(np.mean([skm.roc_auc_score(y_true == j, proba[:, j], sample_weight=w) for j in present])) if present else 0.5
     if m == "pr_auc":
         if proba is None:
-            return float(skm.average_precision_score(y_true, labels))
+            return float(skm.average_precision_score(y_true, labels, sample_weight=w))
         if spec.task_type == BINARY:
-            return float(skm.average_precision_score(y_true, proba[:, 1]))
+            return float(skm.average_precision_score(y_true, proba[:, 1], sample_weight=w))
         present = [j for j in np.unique(y_true) if (y_true == j).any()]
-        return float(np.mean([skm.average_precision_score(y_true == j, proba[:, j]) for j in present])) if present else 0.0
+        return float(np.mean([skm.average_precision_score(y_true == j, proba[:, j], sample_weight=w) for j in present])) if present else 0.0
     if m == "logloss":
         if proba is None:
             return 99.0
-        return float(skm.log_loss(y_true, np.clip(proba, 1e-7, 1 - 1e-7), labels=list(range(proba.shape[1]))))
-    return float(skm.f1_score(y_true, labels, average="macro"))
+        return float(skm.log_loss(y_true, np.clip(proba, 1e-7, 1 - 1e-7), labels=list(range(proba.shape[1])), sample_weight=w))
+    return float(skm.f1_score(y_true, labels, average="macro", sample_weight=w))
+
+
+def estimate_test_priors(proba_test: np.ndarray, prior_train: np.ndarray, n_iter: int = 100) -> np.ndarray:
+    """EM-оценка долей классов в тесте по предсказанным вероятностям (Saerens et al., 2002)."""
+    p = np.clip(np.asarray(proba_test, dtype=float), 1e-9, 1.0)
+    p = p / p.sum(axis=1, keepdims=True)
+    prior_train = np.clip(np.asarray(prior_train, dtype=float), 1e-9, 1.0)
+    pr = prior_train.copy()
+    for _ in range(n_iter):
+        w = p * (pr / prior_train)[None, :]
+        w /= w.sum(axis=1, keepdims=True)
+        new = w.mean(axis=0)
+        if np.abs(new - pr).max() < 1e-7:
+            pr = new
+            break
+        pr = new
+    return pr
+
+
+def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0,
+                        max_rows: int = 150_000) -> tuple[np.ndarray | None, float, list[str]]:
+    """Adversarial validation: насколько тест отличается от train. Возвращает (веса train-строк, AUC, топ признаков сдвига).
+    Веса ∝ p(test|x)/(1-p), нормированы к медиане 1 и обрезаны в [0.3, 3]; None, если сдвига нет (AUC < 0.7)."""
+    import lightgbm as lgb
+    from sklearn.model_selection import StratifiedKFold
+
+    n, m = len(X), len(X_test)
+    rs = np.random.RandomState(seed)
+    idx_tr = rs.choice(n, min(n, max_rows), replace=False) if n > max_rows else np.arange(n)
+    idx_te = rs.choice(m, min(m, max_rows), replace=False) if m > max_rows else np.arange(m)
+    XX = pd.concat([X.iloc[idx_tr], X_test.iloc[idx_te]], ignore_index=True)
+    yy = np.r_[np.zeros(len(idx_tr)), np.ones(len(idx_te))]
+    p = np.zeros(len(XX))
+    imp = None
+    for a, b in StratifiedKFold(3, shuffle=True, random_state=seed).split(XX, yy):
+        clf = lgb.LGBMClassifier(n_estimators=150, learning_rate=0.08, num_leaves=31, subsample=0.8, subsample_freq=1,
+                                 colsample_bytree=0.8, verbose=-1, n_jobs=n_jobs, random_state=seed)
+        clf.fit(XX.iloc[a], yy[a])
+        p[b] = clf.predict_proba(XX.iloc[b])[:, 1]
+        g = pd.Series(clf.booster_.feature_importance("gain"), index=XX.columns)
+        imp = g if imp is None else imp + g
+    auc = float(skm.roc_auc_score(yy, p))
+    top = imp.sort_values(ascending=False).head(8).index.tolist() if imp is not None else []
+    if auc < 0.7:
+        return None, auc, top
+    p_tr = np.clip(p[: len(idx_tr)], 1e-3, 1 - 1e-3)
+    w_sub = p_tr / (1 - p_tr)
+    w_sub = np.clip(w_sub / np.median(w_sub), 0.3, 3.0)
+    w = np.ones(n)
+    w[idx_tr] = w_sub
+    return w, auc, top
 
 
 def is_better(spec: TaskSpec, new: float, old: float | None, min_rel_gain: float = 0.0) -> bool:
@@ -139,7 +196,7 @@ def labels_from_proba(proba: np.ndarray, class_weights: np.ndarray | None = None
 
 
 def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_rounds: int = 3,
-                       time_limit: float = 120.0) -> tuple[np.ndarray, float]:
+                       time_limit: float = 120.0, sample_weight: np.ndarray | None = None) -> tuple[np.ndarray, float]:
     """Координатный подбор множителей вероятностей классов под метрику (macro F1 и т.п.) по OOF.
     Возвращает (веса, метрика с весами). Ограничен по времени."""
     import time
@@ -147,7 +204,7 @@ def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_
     deadline = time.time() + time_limit
     k = proba.shape[1]
     w = np.ones(k)
-    base = score(spec, y_true, labels_from_proba(proba, w))
+    base = score(spec, y_true, labels_from_proba(proba, w), sample_weight)
     best = base
     grid = [0.3, 0.5, 0.7, 0.85, 1.0, 1.2, 1.5, 2.0, 3.0, 5.0]
     if k * len(y_true) > 5e6:
@@ -162,7 +219,7 @@ def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_
             best_v = cur
             for g in grid:
                 w[j] = cur * g
-                s = score(spec, y_true, labels_from_proba(proba, w))
+                s = score(spec, y_true, labels_from_proba(proba, w), sample_weight)
                 if (spec.direction == "max" and s > best + 1e-6) or (spec.direction == "min" and s < best - 1e-6):
                     best, best_v, improved = s, w[j], True
             w[j] = best_v
