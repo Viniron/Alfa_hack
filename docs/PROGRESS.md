@@ -51,7 +51,9 @@
   тюнинг Optuna теперь успевает (tune_5 → 40.91), клиппинг отработал (1 предсказание).
 - `dist/solution.zip` собран из финального кода (10 файлов плоско, 36 КБ, md5 6d27be69…).
 - Журналы и логи полных прогонов скопированы в `experiments/`.
-- `docs/MORNING_REPORT.md` написан. Docker-прогон задачи 2 (1800 с, mock) запущен в конце ночи — см. ниже.
+- `docs/MORNING_REPORT.md` написан. Docker-прогон задачи 2 (Linux, `--cpus 4 --memory 7g`, бюджет 1800 с, mock):
+  Macro F1 CV 0.657 за 21 мин, submission валиден; числа фолдов совпадают с venv-прогоном (воспроизводимо между ОС).
+  Примечание: `run.log` у run_docker.ps1/run_local.ps1 пишется в UTF-16 (Tee-Object); UTF-8 лог — `_agent_work/agent.log`.
 
 ## Следующий шаг (утро, пользователь)
 1. `scripts/smoke_llm.py` с живым ключом. 2. Короткий прогон синтетики с `--llm real`. 3. Загрузка `dist/solution.zip`.
