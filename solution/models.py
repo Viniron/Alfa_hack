@@ -110,10 +110,11 @@ def _fit_lgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
             raise lgb.callback.EarlyStopException(env.iteration, env.evaluation_result_list)
 
     time_cb.order = 30  # lightgbm сортирует callbacks по атрибуту order
-    callbacks = [lgb.early_stopping(es, verbose=False), time_cb]
+    callbacks = [time_cb] if params.get("no_es") else [lgb.early_stopping(es, verbose=False), time_cb]
     model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], callbacks=callbacks,
               categorical_feature=[c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)] or "auto")
     imp = pd.Series(model.booster_.feature_importance("gain"), index=Xtr.columns)
+    model._best_iter = int(model.best_iteration_ or model.n_estimators_)
     return model, imp
 
 
@@ -156,6 +157,9 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
     per_iter = (time.time() - t0) / 30.0
     del probe
     max_iter = int(max(100, min(p["iterations"], budget / max(per_iter, 1e-4) * 0.9)))
+    if params.get("no_es"):
+        p.pop("od_type", None)
+        p.pop("od_wait", None)
     if max_iter < params.get("min_iterations", 120):
         raise ExperimentTimeout(f"catboost слишком медленный: {per_iter:.2f} с/итер, влезает {max_iter} итераций")
     if max_iter < p["iterations"]:
@@ -166,8 +170,12 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
         p["learning_rate"] = lr_new
     p["iterations"] = max_iter
     model = type(model)(**p)
-    model.fit(pool_tr, eval_set=pool_va, use_best_model=True)
+    model.fit(pool_tr, eval_set=pool_va, use_best_model=not params.get("no_es"))
     imp = pd.Series(model.get_feature_importance(), index=Xtr.columns)
+    try:
+        model._best_iter = int(model.get_best_iteration() or model.tree_count_)
+    except Exception:  # noqa: BLE001
+        model._best_iter = int(model.tree_count_)
     return model, imp
 
 
@@ -179,7 +187,7 @@ def _fit_xgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
              colsample_bytree=params.get("colsample_bytree", 0.8), min_child_weight=params.get("min_child_weight", 1),
              reg_lambda=params.get("reg_lambda", 1.0), reg_alpha=params.get("reg_alpha", 0.0),
              tree_method="hist", enable_categorical=True, max_cat_to_onehot=4, n_jobs=n_jobs, random_state=seed,
-             early_stopping_rounds=params.get("early_stopping", 100), verbosity=0)
+             early_stopping_rounds=None if params.get("no_es") else params.get("early_stopping", 100), verbosity=0)
     if spec.task_type == REGRESSION:
         p["objective"] = "reg:squarederror"
         model = xgb.XGBRegressor(**p)
@@ -197,6 +205,10 @@ def _fit_xgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
 
     model.set_params(callbacks=[TimeCB()])
     model.fit(Xtr, ytr, sample_weight=wtr, eval_set=[(Xva, yva)], verbose=False)
+    try:
+        model._best_iter = int(model.best_iteration) + 1
+    except Exception:  # noqa: BLE001
+        model._best_iter = int(p["n_estimators"])
     try:
         bst = model.get_booster()
         gain = bst.get_score(importance_type="gain")
@@ -266,10 +278,32 @@ def _predict(model, X: pd.DataFrame, spec: TaskSpec, n_classes: int, model_name:
 
 
 # ------------------------------------------------------------------ CV
+def _with_extra(X: pd.DataFrame, extra: pd.DataFrame | None) -> pd.DataFrame:
+    if extra is None:
+        return X
+    extra = extra.copy()
+    extra.index = X.index
+    return pd.concat([X, extra], axis=1)
+
+
+def oof_mask(oof: np.ndarray) -> np.ndarray:
+    return ~np.isnan(oof if oof.ndim == 1 else oof[:, 0])
+
+
+def masked_score(spec: TaskSpec, y: np.ndarray, oof: np.ndarray) -> float:
+    m = oof_mask(oof)
+    if not m.any():
+        return float("nan")
+    return score(spec, y[m], oof[m])
+
+
 def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, y: np.ndarray,
            X_test: pd.DataFrame, folds: list[tuple[np.ndarray, np.ndarray]], spec: TaskSpec,
            target_tf: str = "none", class_weight: str | None = None, time_limit: float = 600.0,
-           n_jobs: int = 4, seed: int = 42, n_classes: int = 1) -> CVResult:
+           n_jobs: int = 4, seed: int = 42, n_classes: int = 1, extra_fn=None, refit_full: bool = False) -> CVResult:
+    """extra_fn(tr_idx, va_idx) -> (extra_tr, extra_va, extra_test): фолд-зависимые признаки (история сущности).
+    refit_full: после CV обучить модель на всём train (итераций = среднее лучших по фолдам) и предсказать тест ею,
+    а не средним по фолдам — нужно, когда валидация «вперёд по времени» и последние периоды важнее всего."""
     t_start = time.time()
     deadline_total = t_start + time_limit
     n = len(X)
@@ -286,18 +320,23 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
     y_fit = tf.forward(y.astype(float)) if tf else y
     weights = class_sample_weight(y, class_weight, n_classes) if spec.task_type != REGRESSION else None
     n_folds = len(folds)
+    n_fits = n_folds + (1 if refit_full else 0)
+    best_iters: list[int] = []
     for i, (tr, va) in enumerate(folds):
         now = time.time()
         if i > 0:
             per_fold = (now - t_start) / i
             if now + per_fold > deadline_total + 0.15 * time_limit:
                 raise ExperimentTimeout(f"{name}: прогноз времени превышает лимит после {i} фолдов")
-        fold_deadline = min(deadline_total + 0.15 * time_limit, now + max(20.0, (deadline_total - now) / (n_folds - i)))
-        Xtr, Xva = X.iloc[tr], X.iloc[va]
+        fold_deadline = min(deadline_total + 0.15 * time_limit, now + max(20.0, (deadline_total - now) / (n_fits - i)))
+        Xtr, Xva, Xte = X.iloc[tr], X.iloc[va], X_test
+        if extra_fn is not None:
+            e_tr, e_va, e_te = extra_fn(tr, va)
+            Xtr, Xva, Xte = _with_extra(Xtr, e_tr), _with_extra(Xva, e_va), _with_extra(X_test, e_te)
         wtr = weights[tr] if weights is not None else None
         model, imp = fitter(spec, Xtr, y_fit[tr], Xva, y_fit[va], wtr, params, n_jobs, seed + i, n_classes, fold_deadline)
         pva = _predict(model, Xva, spec, n_classes, model_name)
-        pte = _predict(model, X_test, spec, n_classes, model_name)
+        pte = _predict(model, Xte, spec, n_classes, model_name)
         if tf:
             pva, pte = tf.inverse(pva), tf.inverse(pte)
         oof[va] = pva
@@ -306,9 +345,34 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
         fold_scores.append(fs)
         if imp is not None:
             imps.append(imp)
+        bi = getattr(model, "_best_iter", None)
+        if bi:
+            best_iters.append(int(bi))
         LOG.info("  %s fold %d/%d: %s=%.5f (%.0fs) %s", name, i + 1, n_folds, spec.metric, fs, time.time() - now, mem_info())
         del model
-    total = score(spec, y, oof)
+    if refit_full and best_iters and model_name in ("lgb", "xgb", "cb"):
+        now = time.time()
+        per_fold = (now - t_start) / max(1, n_folds)
+        refit_deadline = min(deadline_total + 0.3 * time_limit, now + per_fold * 2.0 + 30)
+        try:
+            n_iter = int(np.mean(best_iters) * 1.1) + 10
+            p2 = {**params, "n_estimators": n_iter, "no_es": True}
+            Xall, Xte = X, X_test
+            if extra_fn is not None:
+                e_all, _, e_te = extra_fn(None, None)
+                Xall, Xte = _with_extra(X, e_all), _with_extra(X_test, e_te)
+            # eval_set нужен фиттерам формально; берём последний валидационный фолд
+            va = folds[-1][1]
+            model, _ = fitter(spec, Xall, y_fit, Xall.iloc[va], y_fit[va], weights, p2, n_jobs, seed + 100, n_classes, refit_deadline)
+            pte = _predict(model, Xte, spec, n_classes, model_name)
+            if tf:
+                pte = tf.inverse(pte)
+            test_pred = pte
+            LOG.info("  %s refit на всём train: %d итераций (%.0fs)", name, n_iter, time.time() - now)
+            del model
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("  %s refit не удался (%s) — тест предсказан средним по фолдам", name, e)
+    total = masked_score(spec, y, oof)
     importances = None
     if imps:
         importances = pd.concat(imps, axis=1).mean(axis=1).sort_values(ascending=False)

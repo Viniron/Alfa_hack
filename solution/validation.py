@@ -10,8 +10,34 @@ from common import LOG
 from task_parser import BINARY, MULTICLASS, REGRESSION, TaskSpec
 
 
-def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42) -> list[tuple[np.ndarray, np.ndarray]]:
+def time_folds(periods: np.ndarray, max_val_periods: int = 3) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Валидация «вперёд по времени»: последние периоды по очереди становятся валидацией,
+    обучение — на всех более ранних. Фолды с крошечной валидацией (<3% строк) пропускаются."""
+    uniq = np.sort(np.unique(periods))
+    n = len(periods)
+    folds = []
+    for pv in uniq[::-1]:
+        if len(folds) >= max_val_periods:
+            break
+        va = np.flatnonzero(periods == pv)
+        tr = np.flatnonzero(periods < pv)
+        if len(va) < 0.03 * n or len(tr) < 0.2 * n:
+            continue
+        folds.append((tr, va))
+    return folds
+
+
+def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42,
+               periods: np.ndarray | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
     n = len(y)
+    if periods is not None:
+        k = 2 if len(np.unique(periods)) < 8 else 3
+        folds = time_folds(periods, max_val_periods=k)
+        if folds:
+            LOG.info("валидация вперёд по времени: %d фолдов, валидационные периоды %s",
+                     len(folds), [float(np.unique(periods[va])[0]) for _, va in folds])
+            return folds
+        LOG.warning("временные фолды построить не удалось — обычная CV")
     if n < 2000:
         n_splits = min(n_splits, 5)
     if spec.is_classification():

@@ -15,8 +15,9 @@ import pandas as pd
 
 import llm
 from common import LOG, Budget, ExperimentLog, mem_info, n_jobs, safe_call
-from models import CVResult, ExperimentTimeout, run_cv
-from preprocess import FeatureBuilder, sanitize_columns
+from entity import EntityEncoder, context_columns
+from models import CVResult, ExperimentTimeout, masked_score, oof_mask, run_cv
+from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
 from task_parser import BINARY, MULTICLASS, REGRESSION, TaskSpec
 from validation import is_better, make_folds, score, tune_class_weights
@@ -37,12 +38,23 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "lgb_big", "desc": "LightGBM: больше листьев, сильнее регуляризация", "cost": 1.3, "for": "all"},
     {"id": "lgb_dart_like", "desc": "LightGBM: мелкие деревья, малый lr, много итераций", "cost": 1.8, "for": "all"},
     {"id": "seeds", "desc": "усреднение лучшей модели по 3 сидам", "cost": 2.2, "for": "all"},
+    {"id": "entity_te", "desc": "история таргета по повторяющейся сущности (здание/клиент): среднее, последнее значение, число наблюдений", "cost": 1.3, "for": "all"},
+    {"id": "drop_context", "desc": "убрать признаки, чьи значения в тесте не встречались в train (погода нового года и т.п.)", "cost": 1.0, "for": "all"},
+    {"id": "drop_time", "desc": "убрать саму временную колонку (тест — новый период, модель не умеет экстраполировать)", "cost": 1.0, "for": "time"},
+    {"id": "entity_lags", "desc": "лаги признаков сущности: значение в прошлом периоде и его изменение", "cost": 1.3, "for": "time"},
+    {"id": "drop_context_all", "desc": "убрать контекстные признаки и всё, что с ними сильно коррелирует", "cost": 1.0, "for": "all"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 DEFAULT_ORDER = {
-    REGRESSION: ["log_target", "lgb_full", "fe1", "catboost", "lgb_tune", "fe2", "xgboost", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["cw_balanced", "cw_sqrt", "lgb_full", "fe1", "catboost", "lgb_tune", "fe2", "xgboost", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["lgb_full", "cw_sqrt", "fe1", "catboost", "lgb_tune", "fe2", "xgboost", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+}
+# когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
+TIME_ORDER = {
+    REGRESSION: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 
 
@@ -81,6 +93,12 @@ class Researcher:
         self.features_cache: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
         self.submission_written = False
         self.tested: list[str] = []
+        self.entity: EntityEncoder | None = None
+        self.context_cols: list[str] = []
+        self.refit_full = False
+        self.cw_for: str | None = None  # для какого результата подобраны веса классов
+        self._study = None
+        self._study_sig = None
 
     # ------------------------------------------------------------- подготовка
     def prepare(self) -> None:
@@ -104,8 +122,44 @@ class Researcher:
         n_splits = 5
         if len(tr) * max(1, self.profile["n_features"]) > 6e7:
             n_splits = 3
-        self.folds = make_folds(spec, self.y, n_splits=n_splits)
+        periods = None
+        if spec.time_col and spec.time_col in tr.columns:
+            periods = pd.to_numeric(tr[spec.time_col], errors="coerce").fillna(-1).values
+        self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods)
         self.n_splits = len(self.folds)
+        self.refit_full = periods is not None and len(self.folds) <= 3 and len(np.unique(periods)) > 1 \
+            and any(len(va) + len(trn) < len(tr) for trn, va in self.folds)
+        if self.refit_full:
+            LOG.info("валидация по времени → финальные модели дообучаются на всём train")
+        self.profile["time_col"] = spec.time_col
+        self.profile["validation"] = "time-forward" if self.refit_full else "kfold"
+        # сущности и контекстные признаки
+        try:
+            self.entity = EntityEncoder(tr, self.test, feature_cols, self.y, spec.task_type, spec.time_col, self.n_classes)
+            key = self.entity.search_key()
+            self.profile["entity_key"] = key
+            self.profile["entity_test_coverage"] = round(self.entity.test_coverage, 3)
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("поиск сущности не удался: %s", e)
+            self.entity = None
+        self.context_cols_all: list[str] = []
+        try:
+            self.context_cols = context_columns(tr, self.test, self.fb.types.numeric, spec.time_col)
+            self.profile["context_cols"] = len(self.context_cols)
+            if self.context_cols:
+                num = [c for c in self.fb.types.numeric if c != spec.time_col]
+                corr = tr[num].corr().abs()
+                extra = [c for c in num if c not in self.context_cols and corr.loc[c, self.context_cols].max() >= 0.8]
+                self.context_cols_all = sorted(set(self.context_cols) | set(extra))
+                self.profile["context_cols_all"] = len(self.context_cols_all)
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("поиск контекстных признаков не удался: %s", e)
+        self.lag_cols: list[str] = []
+        if self.entity is not None and self.entity.key and spec.time_col:
+            try:
+                self.lag_cols = self.entity.choose_lag_cols(self.fb.types.numeric)
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("выбор лагов не удался: %s", e)
 
     def features(self, level: str) -> tuple[pd.DataFrame, pd.DataFrame]:
         if level not in self.features_cache:
@@ -127,12 +181,17 @@ class Researcher:
         best_before = self.best.score if self.best else None
         try:
             X, Xt = self.features(cfg.get("level", "base"))
-            drop = cfg.get("drop_features") or []
+            drop = [_sanitize_name(c) for c in (cfg.get("drop_features") or [])]
             if drop:
                 X, Xt = X.drop(columns=drop, errors="ignore"), Xt.drop(columns=drop, errors="ignore")
+            extra_fn = None
+            if cfg.get("entity") and self.entity is not None and self.entity.key:
+                self.entity.use_lags = bool(cfg.get("entity_lags"))
+                extra_fn = self.entity.build
             res = run_cv(name, cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt, self.folds, self.spec,
                          target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
-                         time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes)
+                         time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes,
+                         extra_fn=extra_fn, refit_full=self.refit_full)
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
@@ -171,8 +230,9 @@ class Researcher:
                 lo, hi = float(np.min(self.y)), float(np.max(self.y))
                 span = hi - lo
                 clip = (lo - 0.05 * span if lo < 0 else lo, hi + 0.05 * span)
+            cw = self.class_weights if (self.class_weights is not None and self.cw_for == self.best.name) else None
             write_submission(self.spec, self.test, self.best.test_pred, self.sample, self.classes,
-                             class_weights=self.class_weights, tag=tag, clip_range=clip)
+                             class_weights=cw, tag=tag, clip_range=clip)
             self.submission_written = True
         except Exception as e:  # noqa: BLE001
             LOG.exception("не удалось записать submission (%s): %s", tag, e)
@@ -202,8 +262,18 @@ class Researcher:
     def plan(self) -> list[str]:
         spec = self.spec
         kind = "classification" if spec.is_classification() else "regression"
-        avail = [h for h in HYPOTHESES if h["for"] in ("all", kind)]
-        default = [h for h in DEFAULT_ORDER[spec.task_type] if any(x["id"] == h for x in avail)]
+        kinds = ("all", kind) + (("time",) if spec.time_col else ())
+        avail = [h for h in HYPOTHESES if h["for"] in kinds]
+        order_src = TIME_ORDER if spec.time_col else DEFAULT_ORDER
+        default = [h for h in order_src[spec.task_type] if any(x["id"] == h for x in avail)]
+        if self.entity is None or not self.entity.key:
+            default = [h for h in default if h != "entity_te"]
+        if not self.context_cols:
+            default = [h for h in default if h not in ("drop_context", "drop_context_all")]
+        if len(self.context_cols_all) <= len(self.context_cols):
+            default = [h for h in default if h != "drop_context_all"]
+        if not self.lag_cols:
+            default = [h for h in default if h != "entity_lags"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -287,6 +357,16 @@ class Researcher:
             c = {**base, "model": "lgb", "params": {**full_params, "num_leaves": 127, "min_child_samples": 40, "reg_lambda": 5.0, "colsample_bytree": 0.6}}
         elif hid == "lgb_dart_like":
             c = {**base, "model": "lgb", "params": {**full_params, "learning_rate": 0.015, "num_leaves": 31, "n_estimators": 8000, "early_stopping": 300}}
+        elif hid == "entity_te":
+            c = {**base, "entity": True}
+        elif hid == "entity_lags":
+            c = {**base, "entity": True, "entity_lags": True}
+        elif hid == "drop_context_all":
+            c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.context_cols_all))}
+        elif hid == "drop_context":
+            c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.context_cols))}
+        elif hid == "drop_time":
+            c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | {self.spec.time_col})}
         else:
             return None
         # гипотезы о таргете/признаках проверяются на текущей лучшей модели (честное сравнение с лучшим результатом)
@@ -340,7 +420,7 @@ class Researcher:
         self.tested.append(hid)
 
     # ------------------------------------------------------------- тюнинг
-    def run_tuning(self) -> None:
+    def run_tuning(self, extra: bool = False) -> None:
         try:
             import optuna
 
@@ -351,10 +431,10 @@ class Researcher:
         base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
         if base.get("model") != "lgb":
             base["model"] = "lgb"
-        total = min(self.budget.remaining_for_research() * 0.4, max(4 * self.t_full, 300.0))
+        total = min(self.budget.remaining_for_research() * (0.5 if extra else 0.4), max(4 * self.t_full, 300.0))
         per_trial = max(1.2 * self.t_full, 60.0)
         deadline = time.time() + total
-        LOG.info("=== тюнинг LightGBM: бюджет %.0fs, ~%.0fs на пробу", total, per_trial)
+        LOG.info("=== тюнинг LightGBM%s: бюджет %.0fs, ~%.0fs на пробу", " (продолжение)" if extra else "", total, per_trial)
         spec = self.spec
         best_local = {"score": self.best.score if self.best else None, "params": None}
         trial_no = {"n": 0}
@@ -378,16 +458,22 @@ class Researcher:
                 return float("inf") if spec.direction == "min" else float("-inf")
             return res.score
 
-        study = optuna.create_study(direction="minimize" if spec.direction == "min" else "maximize",
-                                    sampler=optuna.samplers.TPESampler(seed=42, n_startup_trials=4))
-        # стартовая точка — текущие лучшие параметры
-        bp = base.get("params", {})
-        try:
-            study.enqueue_trial({"learning_rate": bp.get("learning_rate", 0.03), "num_leaves": bp.get("num_leaves", 63),
-                                 "min_child_samples": bp.get("min_child_samples", 20), "colsample_bytree": bp.get("colsample_bytree", 0.8),
-                                 "subsample": bp.get("subsample", 0.8), "reg_lambda": bp.get("reg_lambda", 1.0), "reg_alpha": max(1e-3, bp.get("reg_alpha", 1e-3))})
-        except Exception:  # noqa: BLE001
-            pass
+        sig = json.dumps({k: v for k, v in base.items() if k not in ("params", "seed")}, sort_keys=True, default=str)
+        if self._study is None or self._study_sig != sig:
+            study = optuna.create_study(direction="minimize" if spec.direction == "min" else "maximize",
+                                        sampler=optuna.samplers.TPESampler(seed=42, n_startup_trials=4))
+            self._study, self._study_sig = study, sig
+            # стартовая точка — текущие лучшие параметры
+            bp = base.get("params", {})
+            try:
+                study.enqueue_trial({"learning_rate": bp.get("learning_rate", 0.03), "num_leaves": bp.get("num_leaves", 63),
+                                     "min_child_samples": bp.get("min_child_samples", 20), "colsample_bytree": bp.get("colsample_bytree", 0.8),
+                                     "subsample": bp.get("subsample", 0.8), "reg_lambda": bp.get("reg_lambda", 1.0), "reg_alpha": max(1e-3, bp.get("reg_alpha", 1e-3))})
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            study = self._study
+        trial_no["n"] = len(study.trials)
         try:
             study.optimize(objective, timeout=total, n_trials=30, gc_after_trial=True)
         except Exception as e:  # noqa: BLE001
@@ -395,42 +481,53 @@ class Researcher:
         LOG.info("тюнинг завершён: %d проб, лучший %s", trial_no["n"], self.best.score if self.best else None)
         self.tested.append("lgb_tune")
 
-    def run_seeds(self) -> None:
-        if self.best is None:
+    @staticmethod
+    def _cfg_sig(cfg: dict[str, Any]) -> str:
+        return json.dumps({k: v for k, v in cfg.items() if k not in ("seed", "seeds", "blend")}, sort_keys=True, default=str)
+
+    def run_seeds(self, seeds: tuple[int, ...] = (7, 2024)) -> None:
+        if self.best is None or not self.best_cfg:
             return
         base = dict(self.best_cfg)
         if base.get("model") not in ("lgb", "xgb", "cb"):
             return
-        preds_oof, preds_test, names = [self.best.oof], [self.best.test_pred], [self.best.name]
-        for s in (7, 2024):
+        sig = self._cfg_sig(base)
+        for s in seeds:
             need = 1.1 * self.t_full * (2.5 if base.get("model") == "cb" else 1.0)
             if not self.budget.has(need):
                 break
+            if f"seed_{s}" in self.results:
+                continue
             cfg = {**base, "seed": s}
             limit = min(self.budget.remaining_for_research() * 0.5, need * 1.5)
-            res = self.experiment(f"seed_{s}", cfg, time_limit=limit)
-            if res is not None:
-                preds_oof.append(res.oof)
-                preds_test.append(res.test_pred)
-                names.append(res.name)
-        if len(preds_oof) > 1:
-            oof = np.mean(preds_oof, axis=0)
-            sc = score(self.spec, self.y, oof)
+            self.experiment(f"seed_{s}", cfg, time_limit=limit)
+        # усредняем все результаты с той же конфигурацией (разные сиды)
+        same = [r for r in self.results.values() if "blend" not in r.config and "seeds" not in r.config
+                and self._cfg_sig(r.config) == sig and np.isfinite(r.score)]
+        if len(same) > 1:
+            oof = np.mean([r.oof for r in same], axis=0)
+            sc = masked_score(self.spec, self.y, oof)
+            names = [r.name for r in same]
             LOG.info("усреднение по сидам %s: %.5f", names, sc)
-            if is_better(self.spec, sc, self.best.score):
-                res = CVResult(name="seed_avg", oof=oof, test_pred=np.mean(preds_test, axis=0), fold_scores=[], score=sc,
-                               elapsed=0.0, config={**base, "seeds": names})
+            best_single = min(same, key=lambda r: r.score if self.spec.direction == "min" else -r.score)
+            if is_better(self.spec, sc, best_single.score):
+                res = CVResult(name="seed_avg", oof=oof, test_pred=np.mean([r.test_pred for r in same], axis=0), fold_scores=[],
+                               score=sc, elapsed=0.0, config={**base, "seeds": names})
                 self.results["seed_avg"] = res
-                self.best = res
-                self.xlog.add({"name": "seed_avg", "status": "ok", "score": sc, "improved": True, "config": res.config})
-                self.write_best("seed_avg")
+                if is_better(self.spec, sc, self.best.score):
+                    self.best = res
+                    self.xlog.add({"name": "seed_avg", "status": "ok", "score": sc, "improved": True, "config": res.config})
+                    self.write_best("seed_avg")
         self.tested.append("seeds")
 
     # ------------------------------------------------------------- блендинг
     def run_blend(self) -> None:
-        cands = [r for r in self.results.values() if np.isfinite(r.score) and not r.name.startswith("baseline_linear")]
+        cands = [r for r in self.results.values() if np.isfinite(r.score) and not r.name.startswith("baseline_linear")
+                 and "blend" not in r.config]
         if self.best is None or len(cands) < 2:
             return
+        m = oof_mask(cands[0].oof)
+        y_m = self.y[m]
         # отбираем до 6 лучших различных результатов
         cands.sort(key=lambda r: r.score if self.spec.direction == "min" else -r.score)
         cands = cands[:6]
@@ -451,8 +548,8 @@ class Researcher:
                     w[j] = g
                     if w.sum() <= 0:
                         continue
-                    blend = sum(wi * o for wi, o in zip(w, oofs)) / w.sum()
-                    s = score(spec, self.y, blend)
+                    blend = sum(wi * o[m] for wi, o in zip(w, oofs)) / w.sum()
+                    s = score(spec, y_m, blend)
                     if is_better(spec, s, best_s, 1e-5):
                         best_s, best_v, improved = s, g, True
                 w[j] = best_v
@@ -469,7 +566,7 @@ class Researcher:
             res = CVResult(name="blend", oof=oof, test_pred=tp, fold_scores=[], score=best_s, elapsed=0.0,
                            config={"blend": {c.name: float(x) for c, x in zip(cands, w) if x > 0}})
             self.results["blend"] = res
-            self.best, self.best_cfg = res, self.best_cfg
+            self.best = res
             self.xlog.add({"name": "blend", "status": "ok", "score": best_s, "improved": True, "config": res.config})
             self.write_best("blend")
 
@@ -478,13 +575,17 @@ class Researcher:
             return
         if self.spec.metric not in ("macro_f1", "weighted_f1", "f1", "accuracy"):
             return
-        w, s = tune_class_weights(self.spec, self.y, self.best.oof)
+        if self.cw_for == self.best.name:
+            return
+        m = oof_mask(self.best.oof)
+        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m])
         if is_better(self.spec, s, self.best.score, 1e-4):
-            self.class_weights = w
+            self.class_weights, self.cw_for = w, self.best.name
             self.xlog.add({"name": "class_weight_tuning", "status": "ok", "score": s, "improved": True,
-                           "config": {"weights": np.round(w, 3).tolist()}})
-            self.best.score = s
+                           "config": {"for": self.best.name, "weights": np.round(w, 3).tolist()}})
             self.write_best("class_weights")
+        else:
+            self.class_weights, self.cw_for = None, None
 
     # ------------------------------------------------------------- главный цикл
     def run(self) -> None:
@@ -511,8 +612,32 @@ class Researcher:
                     queue = q
         safe_call("blend", self.run_blend)
         safe_call("class_weight_tuning", self.run_class_weight_tuning)
+        safe_call("write_final", self.write_best, "after_plan")
+        safe_call("extra_time", self.run_extra_time)
+        safe_call("blend", self.run_blend)
+        safe_call("class_weight_tuning", self.run_class_weight_tuning)
         safe_call("write_final", self.write_best, "final")
         safe_call("explain", self.explain)
+
+    def run_extra_time(self) -> None:
+        """Пока остаётся время: продолжаем тюнинг лучшей конфигурации и усредняем новые сиды."""
+        rounds = 0
+        stale = 0
+        while self.budget.has(2.0 * self.t_full) and rounds < 8:
+            rounds += 1
+            before = self.best.score if self.best else None
+            LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
+            if self.best_cfg.get("model") == "lgb" and self.budget.has(3.0 * self.t_full):
+                safe_call("extra_tuning", self.run_tuning, True)
+            safe_call("extra_seeds", self.run_seeds, (100 + 2 * rounds, 101 + 2 * rounds))
+            safe_call("extra_blend", self.run_blend)
+            if self.best is not None and before is not None and not is_better(self.spec, self.best.score, before, 1e-6):
+                stale += 1
+                if stale >= 2:
+                    LOG.info("два раунда без улучшения — заканчиваю")
+                    break
+            else:
+                stale = 0
 
     def explain(self) -> None:
         summary = {"task": self.spec.describe(), "best": self.best.name if self.best else None,

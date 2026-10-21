@@ -53,6 +53,7 @@ class TaskSpec:
     sub_target_col: str  # имя колонки предсказания в submission
     classes: list[Any] = field(default_factory=list)
     cat_cols_hint: list[str] = field(default_factory=list)
+    time_col: str | None = None
     notes: str = ""
     source: str = "heuristic"
 
@@ -61,7 +62,7 @@ class TaskSpec:
 
     def describe(self) -> str:
         return (f"type={self.task_type} target={self.target_col} id={self.id_col} metric={self.metric}({self.direction}) "
-                f"classes={len(self.classes) if self.classes else '-'} source={self.source}")
+                f"classes={len(self.classes) if self.classes else '-'} time_col={self.time_col} source={self.source}")
 
 
 # ---------------------------------------------------------------- поиск файлов
@@ -354,10 +355,18 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
         cat_hint = dict_df.loc[dict_df["dtype"].str.contains("cat|str|object|text", na=False), "feature"].tolist()
         cat_hint = [c for c in cat_hint if c in train.columns and c not in (target_col, id_col)]
     sub_target = sample.columns[1] if (sample is not None and len(sample.columns) >= 2) else target_col
+    time_col = None
+    try:
+        from entity import detect_time_col
+
+        feats = [c for c in train.columns if c not in (target_col, id_col) and c in test.columns]
+        time_col = detect_time_col(train, test, feats)
+    except Exception as e:  # noqa: BLE001
+        LOG.warning("определение временной колонки не удалось: %s", e)
     spec_obj = TaskSpec(task_dir=task_md.parent.resolve(), train_path=files["train"], test_path=files["test"],
                         sample_path=files["sample"], dict_path=files["dict"], id_col=id_col, target_col=target_col,
                         task_type=task_type, metric=metric, direction=direction, sub_target_col=sub_target,
-                        classes=classes, cat_cols_hint=cat_hint, notes=notes, source=source)
+                        classes=classes, cat_cols_hint=cat_hint, notes=notes, source=source, time_col=time_col)
     LOG.info("спецификация: %s", spec_obj.describe())
     if notes:
         LOG.info("заметки LLM: %s", notes)
