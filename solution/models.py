@@ -150,6 +150,15 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
     # CatBoost не умеет останавливаться по времени → ограничиваем итерации оценкой скорости
     pool_tr = Pool(Xtr_, ytr, cat_features=cat_cols, weight=wtr)
     pool_va = Pool(Xva_, yva, cat_features=cat_cols)
+    if params.get("no_es"):
+        # refit с фиксированным числом итераций (известно из CV): без пробы скорости и ранней остановки
+        p.pop("od_type", None)
+        p.pop("od_wait", None)
+        model = type(model)(**p)
+        model.fit(pool_tr, eval_set=pool_va, use_best_model=False)
+        imp = pd.Series(model.get_feature_importance(), index=Xtr.columns)
+        model._best_iter = int(model.tree_count_)
+        return model, imp
     # пробный замер скорости: 30 итераций
     probe = type(model)(**{**p, "iterations": 30})
     t0 = time.time()
@@ -354,7 +363,7 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
     if refit_full and best_iters and model_name in ("lgb", "xgb", "cb"):
         now = time.time()
         per_fold = (now - t_start) / max(1, n_folds)
-        refit_deadline = min(deadline_total + 0.3 * time_limit, now + per_fold * 2.0 + 30)
+        refit_deadline = min(deadline_total + 0.5 * time_limit, now + per_fold * 2.5 + 60)
         try:
             n_iter = int(np.mean(best_iters) * 1.1) + 10
             p2 = {**params, "n_estimators": n_iter, "no_es": True}
