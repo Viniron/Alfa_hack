@@ -722,12 +722,27 @@ class Researcher:
         """Пока остаётся время: тюнинг LightGBM, новые сиды для лучшей конфигурации каждого семейства моделей, бленд."""
         rounds = 0
         stale = 0
-        while self.budget.has(2.0 * self.t_full) and rounds < 12:
+        slow_done: set[str] = set()
+        while self.budget.has(2.0 * self.t_full) and rounds < 24:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
-            if self.budget.has(3.0 * self.t_full) and rounds % 2 == 1:
-                safe_call("extra_tuning", self.run_tuning, True)
+            if stale < 3:
+                if self.budget.has(3.0 * self.t_full) and rounds % 2 == 1:
+                    safe_call("extra_tuning", self.run_tuning, True)
+            else:
+                # улучшений давно нет — пробуем «медленные» версии лучших моделей (меньший шаг, больше деревьев)
+                for fam in ("lgb", "xgb"):
+                    cfg = self._best_cfg_of_family(fam)
+                    if cfg is None or fam in slow_done or not self.budget.has(4.0 * self.t_full):
+                        continue
+                    slow_done.add(fam)
+                    pr = dict(cfg.get("params", {}))
+                    pr["learning_rate"] = max(0.005, pr.get("learning_rate", 0.05) / 2)
+                    pr["n_estimators"] = int(pr.get("n_estimators", 3000) * 2)
+                    pr["early_stopping"] = max(200, pr.get("early_stopping", 100))
+                    limit = min(self.budget.remaining_for_research() * 0.5, 4.0 * self.t_full)
+                    safe_call(f"slow_{fam}", self.experiment, f"slow_{fam}", {**cfg, "params": pr}, limit)
             for fam in ("lgb", "xgb", "cb"):
                 cfg = self._best_cfg_of_family(fam)
                 if cfg is None or not self.budget.has(2.0 * self.t_full):
@@ -736,9 +751,6 @@ class Researcher:
             safe_call("extra_blend", self.run_blend)
             if self.best is not None and before is not None and not is_better(self.spec, self.best.score, before, 1e-6):
                 stale += 1
-                if stale >= 3:
-                    LOG.info("три раунда без улучшения — заканчиваю")
-                    break
             else:
                 stale = 0
 
