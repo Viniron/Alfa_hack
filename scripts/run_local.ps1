@@ -30,7 +30,7 @@ Write-Host "Бюджет: $Budget с, LLM_MODE=$LlmMode, subsample=$Subsample"
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 Push-Location $work
 try {
-    & $Python -u solution.py task.md 2>&1 | Tee-Object -FilePath "$work\run.log"
+    & $Python -u solution.py task.md 2>&1 | ForEach-Object { $_; Add-Content -Path "$work\run.log" -Value "$_" -Encoding utf8 }
     $code = $LASTEXITCODE
 } finally { Pop-Location }
 $sw.Stop()

@@ -24,7 +24,7 @@ Write-Host "Рабочий каталог: $work (в контейнере /task)
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 docker run --rm --cpus 4 --memory 7g -v "${work}:/task" -w /task `
   -e TIME_BUDGET_SEC=$Budget -e LLM_MODE=$LlmMode -e DEBUG_SUBSAMPLE=$sub -e N_JOBS=4 -e PYTHONIOENCODING=utf-8 `
-  $Image python3 -u solution.py task.md 2>&1 | Tee-Object -FilePath "$work\run.log"
+  $Image python3 -u solution.py task.md 2>&1 | ForEach-Object { $_; Add-Content -Path "$work\run.log" -Value "$_" -Encoding utf8 }
 $sw.Stop()
 Write-Host ("Время: {0:N0} с" -f $sw.Elapsed.TotalSeconds)
 $sample = Get-ChildItem -Path $work -Recurse -Filter sample_submission.csv | Select-Object -First 1
