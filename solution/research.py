@@ -127,6 +127,8 @@ class Researcher:
         if spec.time_col and spec.time_col in tr.columns:
             periods = pd.to_numeric(tr[spec.time_col], errors="coerce").fillna(-1).values
         self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods)
+        if periods is not None:
+            self.folds = self._mask_unseen_levels(self.folds)
         self.n_splits = len(self.folds)
         self.refit_full = periods is not None and len(self.folds) <= 3 and len(np.unique(periods)) > 1 \
             and any(len(va) + len(trn) < len(tr) for trn, va in self.folds)
@@ -175,6 +177,28 @@ class Researcher:
                 self.lag_cols = self.entity.choose_lag_cols([c for c in self.fb.types.numeric if c not in ctx])
             except Exception as e:  # noqa: BLE001
                 LOG.warning("выбор лагов не удался: %s", e)
+
+    def _mask_unseen_levels(self, folds: list[tuple[np.ndarray, np.ndarray]]) -> list[tuple[np.ndarray, np.ndarray]]:
+        """При валидации вперёд по времени строки с уровнями категорий, которых не было в обучающих периодах
+        (новый штат/магазин/регион), исключаются из валидации: реальный тест их увидит в полном train,
+        а в CV они дают огромную систематическую ошибку и искажают выбор гипотез."""
+        cats = [c for c in self.fb.types.categorical if self.train[c].nunique() <= 100]
+        if not cats:
+            return folds
+        out = []
+        for tr_idx, va_idx in folds:
+            keep = np.ones(len(va_idx), dtype=bool)
+            for c in cats:
+                col = self.train[c]
+                seen = set(col.iloc[tr_idx].dropna().unique())
+                v = col.iloc[va_idx]
+                keep &= ~(v.notna().values & ~v.isin(seen).values)
+            dropped = int((~keep).sum())
+            if dropped and dropped < 0.9 * len(va_idx):
+                LOG.info("валидация: исключено %d строк с невиданными в обучении категориями (из %d)", dropped, len(va_idx))
+                va_idx = va_idx[keep]
+            out.append((tr_idx, va_idx))
+        return out
 
     def features(self, level: str) -> tuple[pd.DataFrame, pd.DataFrame]:
         if level not in self.features_cache:
