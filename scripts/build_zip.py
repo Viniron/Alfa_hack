@@ -7,16 +7,17 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "solution"
+# необязательные аргументы: каталог с исходниками и путь к выходному ZIP (для диагностических сборок)
+SRC = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "solution"
 DIST = ROOT / "dist"
-OUT = DIST / "solution.zip"
+OUT = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else DIST / "solution.zip"
 
 FORBIDDEN_SUBSTRINGS = ("sk-", "OPENAI_API_KEY=", "api_key=", "Bearer ")
 
 
 def main() -> int:
     DIST.mkdir(exist_ok=True)
-    files = sorted(p for p in SRC.glob("*.py")) + [SRC / "requirements.txt"]
+    files = sorted(p for p in SRC.glob("*.py")) + [SRC / "requirements.txt" if (SRC / "requirements.txt").exists() else ROOT / "solution" / "requirements.txt"]
     missing = [p for p in files if not p.exists()]
     if missing:
         print("Нет файлов:", missing)
