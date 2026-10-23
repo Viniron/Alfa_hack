@@ -48,6 +48,8 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "shift_weights", "desc": "обучение с весами «похожести строки на тест» (importance weighting при сдвиге)", "cost": 1.0, "for": "all"},
     {"id": "entity_resid", "desc": "регрессия на остаток от истории сущности: таргет минус последнее известное значение у той же сущности", "cost": 1.3, "for": "time"},
     {"id": "ctx_norm", "desc": "контекстные признаки нормируются внутри периода (z-score): уровень нового периода неизвестен, а положение относительно других строк того же периода переносится", "cost": 1.0, "for": "time"},
+    {"id": "ctx_norm_keep", "desc": "нормированный контекст добавляется к сырому (сырой не удаляется)", "cost": 1.0, "for": "time"},
+    {"id": "ctx_lag", "desc": "изменение нормированного контекста относительно прошлого периода той же сущности", "cost": 1.0, "for": "time"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
@@ -56,10 +58,13 @@ SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в мет
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
 SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
 # структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
-STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm"]
+STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
 REG_V5_COMPAT = True
+# при валидации вперёд по времени фолдов мало (2–3) и разброс одной модели велик (на задаче 1 один и тот же
+# конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
+EVAL_SEEDS_TIME = 3
 DEFAULT_ORDER = {
     REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
     MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
@@ -67,9 +72,9 @@ DEFAULT_ORDER = {
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
-    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 
 
@@ -203,6 +208,11 @@ class Researcher:
                              [round(a, 3) for a in aucs])
             except Exception as e:  # noqa: BLE001
                 LOG.warning("adversarial validation не удалась: %s", e)
+        self.ctx_lag_feats: tuple[pd.DataFrame, pd.DataFrame] | None = None
+        try:
+            self._build_ctx_lag()
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("лаги контекста не удались: %s", e)
         self.lag_cols: list[str] = []
         if self.entity is not None and self.entity.key and spec.time_col:
             try:
@@ -262,6 +272,10 @@ class Researcher:
                 ztr, zte = self.ctx_norm_feats
                 X = pd.concat([X.reset_index(drop=True), ztr.reset_index(drop=True)], axis=1)
                 Xt = pd.concat([Xt.reset_index(drop=True), zte.reset_index(drop=True)], axis=1)
+            if cfg.get("ctx_lag") and getattr(self, "ctx_lag_feats", None) is not None:
+                ltr, lte = self.ctx_lag_feats
+                X = pd.concat([X.reset_index(drop=True), ltr.reset_index(drop=True)], axis=1)
+                Xt = pd.concat([Xt.reset_index(drop=True), lte.reset_index(drop=True)], axis=1)
             extra_fn = None
             if cfg.get("entity") and self.entity is not None and self.entity.key:
                 self.entity.use_lags = bool(cfg.get("entity_lags"))
@@ -270,11 +284,22 @@ class Researcher:
             offset = self._entity_offsets(cfg["resid"]) if cfg.get("resid") else None
             if cfg.get("resid") and offset is None:
                 raise RuntimeError("остаток по сущности недоступен (нет ключа/времени)")
-            res = run_cv(name, cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt, self.folds, self.spec,
-                         target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
-                         time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes,
-                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight, row_weight=row_w,
-                         offset=offset)
+            n_seeds = self.eval_seeds(name)
+            runs: list[CVResult] = []
+            for k in range(n_seeds):
+                try:
+                    r_k = run_cv(name if k == 0 else f"{name}~{k}", cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt,
+                                 self.folds, self.spec, target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
+                                 time_limit=time_limit / n_seeds, n_jobs=self.n_jobs, seed=cfg.get("seed", 42) + 1000 * k,
+                                 n_classes=self.n_classes, extra_fn=extra_fn, refit_full=self.refit_full,
+                                 score_weight=self.score_weight, row_weight=row_w, offset=offset)
+                except ExperimentTimeout:
+                    if not runs:
+                        raise
+                    LOG.warning("  %s: сид %d не уложился по времени — усредняю %d сид(ов)", name, k, len(runs))
+                    break
+                runs.append(r_k)
+            res = self._merge_seed_runs(name, runs)
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
@@ -372,7 +397,9 @@ class Researcher:
         if spec.task_type != REGRESSION or self.entity is None or not self.entity.key or REG_V5_COMPAT:
             default = [h for h in default if h != "entity_resid"]
         if self.ctx_norm_feats is None or REG_V5_COMPAT:
-            default = [h for h in default if h != "ctx_norm"]
+            default = [h for h in default if h not in ("ctx_norm", "ctx_norm_keep", "ctx_lag")]
+        if getattr(self, "ctx_lag_feats", None) is None:
+            default = [h for h in default if h != "ctx_lag"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -456,6 +483,12 @@ class Researcher:
             # сырые контекстные признаки (и коррелирующие с ними) заменяются нормированными внутри периода
             c = {**base, "ctx_norm": True,
                  "drop_features": sorted(set(base.get("drop_features") or []) | set(self.context_cols_all or self.context_cols))}
+        elif hid == "ctx_norm_keep":
+            # нормированный контекст вместе с сырым: сырой возвращается, если был удалён
+            ctx = set(self.context_cols_all or self.context_cols)
+            c = {**base, "ctx_norm": True, "drop_features": sorted(set(base.get("drop_features") or []) - ctx)}
+        elif hid == "ctx_lag":
+            c = {**base, "ctx_norm": True, "ctx_lag": True}
         elif hid == "cw_balanced":
             c = {**base, "class_weight": "balanced"}
         elif hid == "cw_sqrt":
@@ -494,6 +527,36 @@ class Researcher:
             c["params"] = {**full_params}
         return c
 
+    def eval_seeds(self, name: str) -> int:
+        """Сколько сидов усреднять при оценке гипотезы: несколько — только при валидации вперёд по времени
+        (мало фолдов, большой разброс) и не для проб тюнинга/сидов/медленных моделей."""
+        if not self.refit_full or EVAL_SEEDS_TIME <= 1:
+            return 1
+        if name.startswith(("tune_", "xtune_", "seed_", "slow_")):
+            return 1
+        return EVAL_SEEDS_TIME
+
+    def _merge_seed_runs(self, name: str, runs: list[CVResult]) -> CVResult:
+        """Среднее OOF/теста по сидам; метрика — по усреднённому OOF (так же считаются бленды)."""
+        if len(runs) == 1:
+            return runs[0]
+        oof = np.mean([r.oof for r in runs], axis=0)
+        tp = np.mean([r.test_pred for r in runs], axis=0)
+        sc = masked_score(self.spec, self.y, oof, self.score_weight)
+        folds = []
+        for _, va in self.folds:
+            w = None if self.score_weight is None else self.score_weight[va]
+            folds.append(score(self.spec, self.y[va], oof[va], w))
+        imp = None
+        if all(r.importances is not None for r in runs):
+            imp = pd.concat([r.importances for r in runs], axis=1).mean(axis=1).sort_values(ascending=False)
+        res = CVResult(name=name, oof=oof, test_pred=tp, fold_scores=folds, score=sc,
+                       elapsed=float(np.mean([r.elapsed for r in runs])), importances=imp, config=dict(runs[0].config),
+                       n_folds_done=runs[0].n_folds_done)
+        LOG.info("%s: среднее по %d сидам -> %s=%.5f (сиды: %s)", name, len(runs), self.spec.metric, sc,
+                 [round(r.score, 4) for r in runs])
+        return res
+
     def _shift_tolerance(self) -> float:
         """Допустимая относительная потеря CV ради устойчивости к сдвигу. Допуск крошечный (в пределах шума CV):
         проверено на задаче 2, что удаление признаков сдвига не меняет предсказания на тесте, а CV теряет
@@ -530,6 +593,31 @@ class Researcher:
             out_tr[name], out_te[name] = z_tr.astype("float32"), z_te.astype("float32")
         self.ctx_norm_feats = (pd.DataFrame(out_tr), pd.DataFrame(out_te))
         LOG.info("контекстные признаки, нормированные внутри периода: %d (гипотеза ctx_norm)", len(out_tr))
+
+    def _build_ctx_lag(self) -> None:
+        """Изменение нормированного контекста относительно прошлого периода той же сущности
+        (стало ли «относительно холоднее» для этого здания). Не более 8 колонок."""
+        self.ctx_lag_feats = None
+        if self.ctx_norm_feats is None or self.entity is None or not self.entity.key or not self.spec.time_col:
+            return
+        ztr, zte = self.ctx_norm_feats
+        cols = list(ztr.columns)[:8]
+        gid = self.entity._codes(self.entity.key)
+        n = len(self.train)
+        g_tr, g_te = gid[:n], gid[n:]
+        t_tr = pd.to_numeric(self.train[self.spec.time_col], errors="coerce").values.astype(float)
+        df = pd.DataFrame({"g": g_tr, "t": t_tr})
+        out_tr, out_te = {}, {}
+        idx = pd.MultiIndex.from_arrays([g_tr, t_tr])
+        for c in cols:
+            df["v"] = ztr[c].values.astype(float)
+            agg = df.groupby(["g", "t"]).v.mean().sort_index()
+            prev = agg.groupby(level=0).shift(1)
+            out_tr["d" + c] = (ztr[c].values - prev.reindex(idx).values).astype("float32")
+            last = agg.reset_index().sort_values("t").groupby("g").v.last()
+            out_te["d" + c] = (zte[c].values - last.reindex(g_te).values).astype("float32")
+        self.ctx_lag_feats = (pd.DataFrame(out_tr), pd.DataFrame(out_te))
+        LOG.info("лаги нормированного контекста по сущности: %d колонок (гипотеза ctx_lag)", len(out_tr))
 
     def _entity_offsets(self, kind: str) -> tuple[np.ndarray, np.ndarray] | None:
         """Базовый уровень таргета по истории сущности (последнее значение / среднее по прошлым периодам)
@@ -630,7 +718,7 @@ class Researcher:
         h = next((x for x in HYPOTHESES if x["id"] == hid), None)
         if h is None:
             return
-        need = h["cost"] * self.t_full * 1.1 * self.model_factor(hid)
+        need = h["cost"] * self.t_full * 1.1 * self.model_factor(hid) * self.eval_seeds(hid)
         if not self.budget.has(need):
             LOG.info("пропуск %s: нужно ~%.0fs, осталось %.0fs", hid, need, self.budget.remaining_for_research())
             self.xlog.add({"name": hid, "status": "skipped", "note": f"нет времени: need={need:.0f}s"})

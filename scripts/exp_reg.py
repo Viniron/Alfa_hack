@@ -39,13 +39,21 @@ def rmse(y, p, m=None):
     return float(np.sqrt(np.mean((y - p) ** 2)))
 
 
-def fit_predict(model, Xtr, ytr, Xva, yva, Xte, sqrt=True, seed=42):
-    f = (lambda v: np.sqrt(np.clip(v, 0, None))) if sqrt else (lambda v: v)
-    g = (lambda v: np.square(v)) if sqrt else (lambda v: v)
-    if model == "lgb":
-        m = lgb.LGBMRegressor(n_estimators=4000, learning_rate=0.03, num_leaves=63, min_child_samples=20, subsample=0.8,
-                              subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0, n_jobs=N_JOBS, random_state=seed, verbose=-1)
-        m.fit(Xtr, f(ytr), eval_set=[(Xva, f(yva))], callbacks=[lgb.early_stopping(150, verbose=False)])
+TFS = {"none": (lambda v: v, lambda v: v), "sqrt": (lambda v: np.sqrt(np.clip(v, 0, None)), np.square),
+       "cbrt": (lambda v: np.cbrt(np.clip(v, 0, None)), lambda v: np.power(np.clip(v, 0, None), 3)),
+       "log1p": (lambda v: np.log1p(np.clip(v, 0, None)), lambda v: np.expm1(np.clip(v, -20, 50)))}
+
+
+def fit_predict(model, Xtr, ytr, Xva, yva, Xte, sqrt=True, seed=42, tf=None):
+    if tf is None:
+        tf = "sqrt" if sqrt else "none"
+    f, g = TFS[tf]
+    if model in ("lgb", "lgbfast"):
+        fast = model == "lgbfast"
+        m = lgb.LGBMRegressor(n_estimators=600 if fast else 4000, learning_rate=0.1 if fast else 0.03, num_leaves=63,
+                              min_child_samples=20, subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
+                              n_jobs=N_JOBS, random_state=seed, verbose=-1)
+        m.fit(Xtr, f(ytr), eval_set=[(Xva, f(yva))], callbacks=[lgb.early_stopping(50 if fast else 150, verbose=False)])
         return g(m.predict(Xva)), g(m.predict(Xte)), int(m.best_iteration_), pd.Series(m.booster_.feature_importance("gain"), index=Xtr.columns)
     depth = 7 if model == "xgb" else 9
     m = xgb.XGBRegressor(n_estimators=4000, learning_rate=0.05, max_depth=depth, subsample=0.8, colsample_bytree=0.8,
@@ -171,6 +179,25 @@ def main():
         return pd.DataFrame(tr_out).astype("float32"), pd.DataFrame(te_out).astype("float32")
 
     rk_tr, rk_te = ctx_rank()
+
+    def zctx_lags():
+        """z-контекст прошлого периода той же сущности и его изменение (на всём z-контексте, до 8 колонок)."""
+        ztr, zte = ctx_norm()
+        cols = list(ztr.columns)[:8]
+        df = pd.DataFrame({"g": g_tr, "t": t})
+        tr_out, te_out = {}, {}
+        for c in cols:
+            df["v"] = ztr[c].values
+            agg = df.groupby(["g", "t"]).v.mean().sort_index()
+            prev = agg.groupby(level=0).shift(1)
+            idx = pd.MultiIndex.from_arrays([g_tr, t])
+            pv = prev.reindex(idx).values
+            tr_out["dz_" + c] = ztr[c].values - pv
+            last = agg.reset_index().sort_values("t").groupby("g").v.last()
+            te_out["dz_" + c] = zte[c].values - last.reindex(g_te).values
+        return pd.DataFrame(tr_out).astype("float32"), pd.DataFrame(te_out).astype("float32")
+
+    zl_tr, zl_te = zctx_lags()
     ext_tr, ext_te = ext_history()
     lvl_tr, lvl_te = group_level()
     zc_tr, zc_te = ctx_norm()
@@ -201,8 +228,12 @@ def main():
         "v7": dict(desc="z-контекст + сырой контекст (не удалять)", extra=["zctx"], keep_ctx=True),
         "v8": dict(desc="ранги контекста внутри периода", extra=["rctx"]),
         "v9": dict(desc="z-контекст + ранги", extra=["zctx", "rctx"]),
+        "v10": dict(desc="v7 + cbrt-таргет", extra=["zctx"], keep_ctx=True, tf="cbrt"),
+        "v11": dict(desc="v7 + log1p-таргет", extra=["zctx"], keep_ctx=True, tf="log1p"),
+        "v12": dict(desc="v7 + лаги z-контекста по сущности (изменение относительного климата)", extra=["zctx", "zlag"], keep_ctx=True),
+        "v13": dict(desc="v7 без sqrt", extra=["zctx"], keep_ctx=True, tf="none"),
     }
-    extras = {"ext": (ext_tr, ext_te), "lvl": (lvl_tr, lvl_te), "zctx": (zc_tr, zc_te), "rctx": (rk_tr, rk_te)}
+    extras = {"ext": (ext_tr, ext_te), "lvl": (lvl_tr, lvl_te), "zctx": (zc_tr, zc_te), "rctx": (rk_tr, rk_te), "zlag": (zl_tr, zl_te)}
     results = []
     for v in args.variants.split(","):
         cfg = variants[v]
@@ -221,7 +252,7 @@ def main():
                 ps = []
                 for sd in seeds:
                     pva, _, it, _ = fit_predict(model, Xv.iloc[tr_idx], y[tr_idx], Xv.iloc[va_idx], y[va_idx], Xtv.iloc[:5],
-                                                sqrt=cfg.get("sqrt", True), seed=sd)
+                                                sqrt=cfg.get("sqrt", True), seed=sd, tf=cfg.get("tf"))
                     ps.append(pva)
                 preds[model] = np.mean(ps, axis=0)
                 per_model[model].append((rmse(y[va_idx], preds[model], keep), rmse(y[va_idx], preds[model])))
