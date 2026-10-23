@@ -54,6 +54,8 @@ MASK_UNSEEN_LEVELS = True  # маска невиданных категорий 
 SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в метрике CV (adversarial validation)
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
 SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
+# структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
+STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
 REG_V5_COMPAT = True
@@ -389,8 +391,9 @@ class Researcher:
                 # "skip" от LLM — не исключение, а конец очереди: дешёвые гипотезы всё равно проверим, если хватит времени
                 order = [h for h in order if h not in skip] + [h for h in order if h in skip]
                 LOG.info("план от LLM: %s (%s)", order, str(ans.get("reason", ""))[:200])
-        # гипотезы про сдвиг train/test задают набор признаков и веса — они идут первыми независимо от плана LLM
-        pinned = [h for h in SHIFT_HYPOTHESES if h in default]
+        # гипотезы про сдвиг train/test и про структуру данных (сущности, контекст) задают набор признаков —
+        # они идут первыми независимо от плана LLM; LLM упорядочивает остальное
+        pinned = [h for h in SHIFT_HYPOTHESES + (STRUCT_HYPOTHESES if spec.time_col else []) if h in default]
         if pinned:
             order = pinned + [h for h in order if h not in pinned]
         return order
@@ -622,7 +625,6 @@ class Researcher:
             base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
             if base.get("model") != "lgb":
                 base["model"] = "lgb"
-        base.pop("seed", None)
         base.pop("accept_tol", None)
         factor = 1.5 if family == "xgb" else 1.0
         total = min(self.budget.remaining_for_research() * (0.5 if extra else 0.4), max(4 * self.t_full * factor, 300.0))
