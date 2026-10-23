@@ -54,6 +54,9 @@ MASK_UNSEEN_LEVELS = True  # маска невиданных категорий 
 SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в метрике CV (adversarial validation)
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
 SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
+# True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
+# вклада классификации на платформе; False = новые гипотезы регрессии включены
+REG_V5_COMPAT = True
 DEFAULT_ORDER = {
     REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
     MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
@@ -354,7 +357,7 @@ class Researcher:
             default = [h for h in default if h != "drop_shift"]
         if self.adv_raw is None:
             default = [h for h in default if h != "shift_weights"]
-        if spec.task_type != REGRESSION or self.entity is None or not self.entity.key:
+        if spec.task_type != REGRESSION or self.entity is None or not self.entity.key or REG_V5_COMPAT:
             default = [h for h in default if h != "entity_resid"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
@@ -902,7 +905,8 @@ class Researcher:
         rounds = 0
         stale = 0
         slow_done: set[str] = set()
-        while self.budget.has(2.0 * self.t_full) and rounds < 48:
+        max_rounds = 24 if REG_V5_COMPAT else 48
+        while self.budget.has(2.0 * self.t_full) and rounds < max_rounds:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
@@ -911,7 +915,7 @@ class Researcher:
                 if rounds % 2 == 1:
                     if self.budget.has(3.0 * self.t_full):
                         safe_call("extra_tuning", self.run_tuning, True)
-                elif self.budget.has(4.5 * self.t_full) and self._best_cfg_of_family("xgb") is not None:
+                elif not REG_V5_COMPAT and self.budget.has(4.5 * self.t_full) and self._best_cfg_of_family("xgb") is not None:
                     safe_call("extra_tuning_xgb", self.run_tuning, True, "xgb")
             else:
                 # улучшений давно нет — пробуем «медленные» версии лучших моделей (меньший шаг, больше деревьев)
