@@ -363,7 +363,8 @@ class Researcher:
             cfg["class_weight"] = "sqrt"
         t = time.time()
         res = self.experiment("baseline_lgb", cfg, time_limit=limit)
-        self.t0 = max(10.0, time.time() - t)
+        # t0 — время одной (одно-сидовой) быстрой модели: при усреднении по сидам делим на их число
+        self.t0 = max(10.0, (time.time() - t) / max(1, self.eval_seeds("baseline_lgb")))
         self.t_full = 4.0 * self.t0
         if res is None:
             # аварийный запасной baseline: мало деревьев, 3 фолда линейная модель
