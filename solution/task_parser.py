@@ -38,6 +38,9 @@ METRIC_PATTERNS: list[tuple[str, str, str]] = [
 ]
 
 
+PERIOD_COL = "__period"  # производный номер периода, если время задано датами
+
+
 @dataclass
 class TaskSpec:
     task_dir: Path
@@ -361,6 +364,15 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
 
         feats = [c for c in train.columns if c not in (target_col, id_col) and c in test.columns]
         time_col = detect_time_col(train, test, feats)
+        if time_col is None:
+            from entity import derive_period_from_dates
+
+            der = derive_period_from_dates(train, test, feats)
+            if der is not None:
+                # производная колонка периода добавляется в данные (как Year_Factor): валидация вперёд по времени,
+                # история сущности по периодам, гипотеза drop_time
+                train[PERIOD_COL], test[PERIOD_COL] = der[1], der[2]
+                time_col = PERIOD_COL
     except Exception as e:  # noqa: BLE001
         LOG.warning("определение временной колонки не удалось: %s", e)
     spec_obj = TaskSpec(task_dir=task_md.parent.resolve(), train_path=files["train"], test_path=files["test"],

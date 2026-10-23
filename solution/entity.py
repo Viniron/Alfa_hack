@@ -52,6 +52,59 @@ def detect_time_col(train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[
     return None
 
 
+def derive_period_from_dates(train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[str],
+                             n_bins_max: int = 12) -> tuple[str, np.ndarray, np.ndarray] | None:
+    """Если целочисленной временной колонки нет: ищем колонку с датами, по которой весь тест строго позже train.
+    Ось времени режется на равные отрезки (до n_bins_max в train, не меньше ~300 строк на отрезок); тест
+    получает номера отрезков строго больше последнего train-отрезка. Возвращает (колонка, периоды train, периоды test)."""
+    from preprocess import _try_datetime
+
+    best = None
+    for c in feature_cols:
+        s = train[c]
+        if pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+            continue
+        ds = _try_datetime(s)
+        if ds is None:
+            continue
+        dt = _try_datetime(test[c])
+        if dt is None:
+            continue
+        ok_tr, ok_te = ds.notna(), dt.notna()
+        if ok_tr.sum() < 100 or ok_te.sum() < 10:
+            continue
+        tr_max, tr_min, te_min = ds[ok_tr].max(), ds[ok_tr].min(), dt[ok_te].min()
+        if not (te_min > tr_max):
+            continue  # тест перемешан с train по времени — валидация по времени не нужна
+        span = (tr_max - tr_min).total_seconds()
+        if span <= 0:
+            continue
+        n_bins = int(min(n_bins_max, max(3, ok_tr.sum() // 300)))
+        step = span / n_bins
+        # номер отрезка считаем от конца train: train → 0..n_bins-1, тест → n_bins и дальше
+        def period(v: pd.Series) -> np.ndarray:
+            sec = (v - tr_min).dt.total_seconds().values
+            out = np.floor(sec / step)
+            out = np.where(sec >= span, np.floor((sec - span) / step) + n_bins, out)
+            out = np.clip(out, 0, None)
+            return np.where(np.isnan(sec), np.nan, out)
+        p_tr, p_te = period(ds), period(dt)
+        p_tr = np.where(np.isnan(p_tr), np.nan, np.minimum(p_tr, n_bins - 1))
+        counts = pd.Series(p_tr).value_counts()
+        if counts.min() < 20 or len(counts) < 3:
+            continue
+        cand = (c, p_tr.astype(float), p_te.astype(float), float(ok_tr.mean()))
+        if best is None or cand[3] > best[3]:
+            best = cand
+    if best is None:
+        return None
+    c, p_tr, p_te, _ = best
+    LOG.info("временная колонка по датам: %s (train %s..%s → %d отрезков, тест строго позже: отрезки %s..%s)",
+             c, str(train[c].dropna().min())[:19], str(train[c].dropna().max())[:19], int(np.nanmax(p_tr)) + 1,
+             int(np.nanmin(p_te)), int(np.nanmax(p_te)))
+    return c, p_tr, p_te
+
+
 # ------------------------------------------------------------------ контекстные признаки
 def context_columns(train: pd.DataFrame, test: pd.DataFrame, num_cols: list[str], time_col: str | None = None,
                     min_unseen: float = 0.5) -> list[str]:
