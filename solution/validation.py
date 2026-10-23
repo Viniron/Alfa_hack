@@ -218,7 +218,7 @@ def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_
             cur = w[j]
             best_v = cur
             for g in grid:
-                w[j] = cur * g
+                w[j] = float(np.clip(cur * g, 1 / 3, 3.0))  # множители не уходят в крайности: при сдвиге данных это переобучение
                 s = score(spec, y_true, labels_from_proba(proba, w), sample_weight)
                 if (spec.direction == "max" and s > best + 1e-6) or (spec.direction == "min" and s < best - 1e-6):
                     best, best_v, improved = s, w[j], True

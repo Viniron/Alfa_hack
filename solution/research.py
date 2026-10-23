@@ -45,6 +45,7 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "drop_context_all", "desc": "убрать контекстные признаки и всё, что с ними сильно коррелирует", "cost": 1.0, "for": "all"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
+APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
 DEFAULT_ORDER = {
     REGRESSION: ["lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
     MULTICLASS: ["cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
@@ -701,6 +702,10 @@ class Researcher:
             self.profile["test_prior_est"] = {str(c): round(float(p), 4) for c, p in zip(self.classes, prior_te)}
             if ratio.max() < 1.5 and ratio.min() > 1 / 1.5:
                 LOG.info("доли классов в тесте близки к train — коррекция не нужна")
+                return
+            if not APPLY_PRIOR_SHIFT:
+                # оценка долей по модели ненадёжна при сдвиге признаков (проверено сабмитом: коррекция ухудшила Macro F1)
+                LOG.info("коррекция долей классов отключена — только диагностика")
                 return
             adj = np.clip(np.sqrt(ratio), 0.5, 2.0)
             base_w = self.class_weights if (self.class_weights is not None and self.cw_for == self.best.name) else np.ones(self.n_classes)
