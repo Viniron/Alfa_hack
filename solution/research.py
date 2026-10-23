@@ -46,6 +46,7 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "drop_context_all", "desc": "убрать контекстные признаки и всё, что с ними сильно коррелирует", "cost": 1.0, "for": "all"},
     {"id": "drop_shift", "desc": "убрать признаки, по которым тест сильнее всего отличается от train (adversarial validation)", "cost": 1.0, "for": "all"},
     {"id": "shift_weights", "desc": "обучение с весами «похожести строки на тест» (importance weighting при сдвиге)", "cost": 1.0, "for": "all"},
+    {"id": "entity_resid", "desc": "регрессия на остаток от истории сущности: таргет минус последнее известное значение у той же сущности", "cost": 1.3, "for": "time"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
@@ -60,7 +61,7 @@ DEFAULT_ORDER = {
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
-    REGRESSION: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
     MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
     BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
@@ -251,10 +252,14 @@ class Researcher:
                 self.entity.use_lags = bool(cfg.get("entity_lags"))
                 extra_fn = self.entity.build
             row_w = self.adv_train_weight() if cfg.get("row_weight") == "adv" else None
+            offset = self._entity_offsets(cfg["resid"]) if cfg.get("resid") else None
+            if cfg.get("resid") and offset is None:
+                raise RuntimeError("остаток по сущности недоступен (нет ключа/времени)")
             res = run_cv(name, cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt, self.folds, self.spec,
                          target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
                          time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes,
-                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight, row_weight=row_w)
+                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight, row_weight=row_w,
+                         offset=offset)
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
@@ -349,6 +354,8 @@ class Researcher:
             default = [h for h in default if h != "drop_shift"]
         if self.adv_raw is None:
             default = [h for h in default if h != "shift_weights"]
+        if spec.task_type != REGRESSION or self.entity is None or not self.entity.key:
+            default = [h for h in default if h != "entity_resid"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -418,9 +425,15 @@ class Researcher:
         if hid == "lgb_full":
             c = {**base, "model": "lgb", "params": {**full_params}}
         elif hid == "log_target":
+            if base.get("resid"):
+                return None  # на остатке преобразования таргета не применяются
             c = {**base, "target_tf": "log1p"}
         elif hid == "sqrt_target":
+            if base.get("resid"):
+                return None
             c = {**base, "target_tf": "sqrt"}
+        elif hid == "entity_resid":
+            c = {**base, "entity": True, "resid": "last", "target_tf": "none"}
         elif hid == "cw_balanced":
             c = {**base, "class_weight": "balanced"}
         elif hid == "cw_sqrt":
@@ -465,6 +478,30 @@ class Researcher:
         заметно, — поэтому решает честная CV, допуск лишь покрывает «равные в пределах шума» случаи
         (например, индексоподобный признак, бесполезный для теста)."""
         return 0.005 if self.adv_auc >= 0.8 else 0.0
+
+    def _entity_offsets(self, kind: str) -> tuple[np.ndarray, np.ndarray] | None:
+        """Базовый уровень таргета по истории сущности (последнее значение / среднее по прошлым периодам)
+        для регрессии на остаток. Без истории — медиана train (остаток = просто сдвиг)."""
+        if (self.entity is None or not self.entity.key or not self.spec.time_col or self.spec.task_type != REGRESSION):
+            return None
+        cache = getattr(self, "_offset_cache", {})
+        if kind in cache:
+            return cache[kind]
+        tr_feat, _, te_feat = self.entity.build(None, None)
+        if tr_feat is None or "ent_mean" not in tr_feat.columns:
+            return None
+        col = "ent_last" if kind == "last" and "ent_last" in tr_feat.columns else "ent_mean"
+        b_tr = tr_feat[col].values.astype(float)
+        b_te = te_feat[col].values.astype(float)
+        b_tr = np.where(np.isnan(b_tr), tr_feat["ent_mean"].values.astype(float), b_tr)
+        b_te = np.where(np.isnan(b_te), te_feat["ent_mean"].values.astype(float), b_te)
+        fallback = float(np.nanmedian(self.y))
+        out = (np.nan_to_num(b_tr, nan=fallback), np.nan_to_num(b_te, nan=fallback))
+        cache[kind] = out
+        self._offset_cache = cache
+        LOG.info("остаток по сущности (%s): база известна для %.1f%% train и %.1f%% test строк", col,
+                 100 * np.mean(~np.isnan(tr_feat[col].values.astype(float))), 100 * np.mean(~np.isnan(te_feat[col].values.astype(float))))
+        return out
 
     def adv_train_weight(self) -> np.ndarray | None:
         """Веса строк для обучения по «похожести на тест» (importance weighting), нормированы к среднему 1."""
@@ -564,7 +601,9 @@ class Researcher:
         self.tested.append(hid)
 
     # ------------------------------------------------------------- тюнинг
-    def run_tuning(self, extra: bool = False) -> None:
+    def run_tuning(self, extra: bool = False, family: str = "lgb") -> None:
+        """Подбор гиперпараметров Optuna для семейства lgb (на лучшей конфигурации) или xgb (на лучшей
+        конфигурации XGBoost). Study продолжается между вызовами, пока базовая конфигурация не меняется."""
         try:
             import optuna
 
@@ -572,58 +611,86 @@ class Researcher:
         except Exception:  # noqa: BLE001
             LOG.warning("optuna недоступна — пропуск тюнинга")
             return
-        base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
-        if base.get("model") != "lgb":
-            base["model"] = "lgb"
-        total = min(self.budget.remaining_for_research() * (0.5 if extra else 0.4), max(4 * self.t_full, 300.0))
-        per_trial = max(1.2 * self.t_full, 60.0)
+        if family == "xgb":
+            base = self._best_cfg_of_family("xgb")
+            if base is None:
+                return
+        else:
+            base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
+            if base.get("model") != "lgb":
+                base["model"] = "lgb"
+        base.pop("seed", None)
+        base.pop("accept_tol", None)
+        factor = 1.5 if family == "xgb" else 1.0
+        total = min(self.budget.remaining_for_research() * (0.5 if extra else 0.4), max(4 * self.t_full * factor, 300.0))
+        per_trial = max(1.2 * self.t_full * factor, 60.0)
         deadline = time.time() + total
-        LOG.info("=== тюнинг LightGBM%s: бюджет %.0fs, ~%.0fs на пробу", " (продолжение)" if extra else "", total, per_trial)
+        LOG.info("=== тюнинг %s%s: бюджет %.0fs, ~%.0fs на пробу", "XGBoost" if family == "xgb" else "LightGBM",
+                 " (продолжение)" if extra else "", total, per_trial)
         spec = self.spec
-        best_local = {"score": self.best.score if self.best else None, "params": None}
         trial_no = {"n": 0}
+        prefix = "xtune" if family == "xgb" else "tune"
 
         def objective(trial: "optuna.Trial") -> float:
-            params = {
-                "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.1, log=True),
-                "num_leaves": trial.suggest_int("num_leaves", 15, 255, log=True),
-                "min_child_samples": trial.suggest_int("min_child_samples", 5, 200, log=True),
-                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.4, 1.0),
-                "subsample": trial.suggest_float("subsample", 0.5, 1.0),
-                "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 30.0, log=True),
-                "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
-                "n_estimators": 5000, "early_stopping": 100,
-            }
+            if family == "xgb":
+                params = {
+                    "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.1, log=True),
+                    "max_depth": trial.suggest_int("max_depth", 4, 10),
+                    "min_child_weight": trial.suggest_float("min_child_weight", 1.0, 50.0, log=True),
+                    "colsample_bytree": trial.suggest_float("colsample_bytree", 0.4, 1.0),
+                    "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+                    "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 30.0, log=True),
+                    "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
+                    "n_estimators": 5000, "early_stopping": 100,
+                }
+            else:
+                params = {
+                    "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.1, log=True),
+                    "num_leaves": trial.suggest_int("num_leaves", 15, 255, log=True),
+                    "min_child_samples": trial.suggest_int("min_child_samples", 5, 200, log=True),
+                    "colsample_bytree": trial.suggest_float("colsample_bytree", 0.4, 1.0),
+                    "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+                    "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 30.0, log=True),
+                    "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 10.0, log=True),
+                    "n_estimators": 5000, "early_stopping": 100,
+                }
             trial_no["n"] += 1
-            name = f"tune_{trial_no['n']}"
+            name = f"{prefix}_{trial_no['n']}"
             cfg = {**base, "params": params}
             res = self.experiment(name, cfg, time_limit=min(per_trial, max(30.0, deadline - time.time())))
             if res is None:
                 return float("inf") if spec.direction == "min" else float("-inf")
             return res.score
 
-        sig = json.dumps({k: v for k, v in base.items() if k not in ("params", "seed")}, sort_keys=True, default=str)
-        if self._study is None or self._study_sig != sig:
+        sig = family + json.dumps({k: v for k, v in base.items() if k not in ("params", "seed")}, sort_keys=True, default=str)
+        studies = getattr(self, "_studies", {})
+        study = studies.get(family)
+        if study is None or studies.get(family + "_sig") != sig:
             study = optuna.create_study(direction="minimize" if spec.direction == "min" else "maximize",
                                         sampler=optuna.samplers.TPESampler(seed=42, n_startup_trials=4))
-            self._study, self._study_sig = study, sig
+            studies[family], studies[family + "_sig"] = study, sig
+            self._studies = studies
             # стартовая точка — текущие лучшие параметры
             bp = base.get("params", {})
             try:
-                study.enqueue_trial({"learning_rate": bp.get("learning_rate", 0.03), "num_leaves": bp.get("num_leaves", 63),
-                                     "min_child_samples": bp.get("min_child_samples", 20), "colsample_bytree": bp.get("colsample_bytree", 0.8),
-                                     "subsample": bp.get("subsample", 0.8), "reg_lambda": bp.get("reg_lambda", 1.0), "reg_alpha": max(1e-3, bp.get("reg_alpha", 1e-3))})
+                if family == "xgb":
+                    study.enqueue_trial({"learning_rate": bp.get("learning_rate", 0.05), "max_depth": int(bp.get("max_depth", 7)),
+                                         "min_child_weight": max(1.0, float(bp.get("min_child_weight", 1))),
+                                         "colsample_bytree": bp.get("colsample_bytree", 0.8), "subsample": bp.get("subsample", 0.8),
+                                         "reg_lambda": bp.get("reg_lambda", 1.0), "reg_alpha": max(1e-3, bp.get("reg_alpha", 1e-3))})
+                else:
+                    study.enqueue_trial({"learning_rate": bp.get("learning_rate", 0.03), "num_leaves": bp.get("num_leaves", 63),
+                                         "min_child_samples": bp.get("min_child_samples", 20), "colsample_bytree": bp.get("colsample_bytree", 0.8),
+                                         "subsample": bp.get("subsample", 0.8), "reg_lambda": bp.get("reg_lambda", 1.0), "reg_alpha": max(1e-3, bp.get("reg_alpha", 1e-3))})
             except Exception:  # noqa: BLE001
                 pass
-        else:
-            study = self._study
         trial_no["n"] = len(study.trials)
         try:
             study.optimize(objective, timeout=total, n_trials=30, gc_after_trial=True)
         except Exception as e:  # noqa: BLE001
             LOG.warning("тюнинг прерван: %s", e)
-        LOG.info("тюнинг завершён: %d проб, лучший %s", trial_no["n"], self.best.score if self.best else None)
-        self.tested.append("lgb_tune")
+        LOG.info("тюнинг %s завершён: %d проб, лучший %s", family, trial_no["n"], self.best.score if self.best else None)
+        self.tested.append("lgb_tune" if family == "lgb" else "xgb_tune")
 
     @staticmethod
     def _cfg_sig(cfg: dict[str, Any]) -> str:
@@ -835,13 +902,17 @@ class Researcher:
         rounds = 0
         stale = 0
         slow_done: set[str] = set()
-        while self.budget.has(2.0 * self.t_full) and rounds < 24:
+        while self.budget.has(2.0 * self.t_full) and rounds < 48:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
             if stale < 3:
-                if self.budget.has(3.0 * self.t_full) and rounds % 2 == 1:
-                    safe_call("extra_tuning", self.run_tuning, True)
+                # пока есть улучшения: нечётные раунды — тюнинг LightGBM, чётные — тюнинг XGBoost (если он есть)
+                if rounds % 2 == 1:
+                    if self.budget.has(3.0 * self.t_full):
+                        safe_call("extra_tuning", self.run_tuning, True)
+                elif self.budget.has(4.5 * self.t_full) and self._best_cfg_of_family("xgb") is not None:
+                    safe_call("extra_tuning_xgb", self.run_tuning, True, "xgb")
             else:
                 # улучшений давно нет — пробуем «медленные» версии лучших моделей (меньший шаг, больше деревьев)
                 for fam in ("lgb", "xgb"):

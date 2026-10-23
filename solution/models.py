@@ -310,14 +310,21 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
            X_test: pd.DataFrame, folds: list[tuple[np.ndarray, np.ndarray]], spec: TaskSpec,
            target_tf: str = "none", class_weight: str | None = None, time_limit: float = 600.0,
            n_jobs: int = 4, seed: int = 42, n_classes: int = 1, extra_fn=None, refit_full: bool = False,
-           score_weight: np.ndarray | None = None, row_weight: np.ndarray | None = None) -> CVResult:
+           score_weight: np.ndarray | None = None, row_weight: np.ndarray | None = None,
+           offset: tuple[np.ndarray, np.ndarray] | None = None) -> CVResult:
     """extra_fn(tr_idx, va_idx) -> (extra_tr, extra_va, extra_test): фолд-зависимые признаки (история сущности).
     row_weight: веса строк train при обучении (например, «похожесть на тест»); умножаются на веса классов.
+    offset: (off_train, off_test) — регрессия на остаток y - off (например, последнее значение таргета сущности);
+    предсказание = модель + off. При offset преобразование таргета не применяется.
     refit_full: после CV обучить модель на всём train (итераций = среднее лучших по фолдам) и предсказать тест ею,
     а не средним по фолдам — нужно, когда валидация «вперёд по времени» и последние периоды важнее всего."""
     t_start = time.time()
     deadline_total = t_start + time_limit
     n = len(X)
+    off_tr = off_te = None
+    if offset is not None and spec.task_type == REGRESSION:
+        off_tr, off_te = (np.asarray(offset[0], dtype=float), np.asarray(offset[1], dtype=float))
+        target_tf = "none"
     tf = TargetTransform(target_tf).fit(y) if spec.task_type == REGRESSION else None
     if spec.task_type == REGRESSION:
         oof = np.full(n, np.nan)
@@ -329,6 +336,8 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
     imps: list[pd.Series] = []
     fitter = FITTERS[model_name]
     y_fit = tf.forward(y.astype(float)) if tf else y
+    if off_tr is not None:
+        y_fit = y.astype(float) - off_tr
     weights = class_sample_weight(y, class_weight, n_classes) if spec.task_type != REGRESSION else None
     if row_weight is not None:
         rw = np.asarray(row_weight, dtype=float)
@@ -353,6 +362,8 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
         pte = _predict(model, Xte, spec, n_classes, model_name)
         if tf:
             pva, pte = tf.inverse(pva), tf.inverse(pte)
+        if off_tr is not None:
+            pva, pte = pva + off_tr[va], pte + off_te
         oof[va] = pva
         test_pred += pte / n_folds
         fs = score(spec, y[va], pva, None if score_weight is None else score_weight[va])
@@ -381,6 +392,8 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
             pte = _predict(model, Xte, spec, n_classes, model_name)
             if tf:
                 pte = tf.inverse(pte)
+            if off_te is not None:
+                pte = pte + off_te
             test_pred = pte
             LOG.info("  %s refit на всём train: %d итераций (%.0fs)", name, n_iter, time.time() - now)
             del model
