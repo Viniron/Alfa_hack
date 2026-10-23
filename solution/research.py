@@ -50,6 +50,7 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "ctx_norm", "desc": "контекстные признаки нормируются внутри периода (z-score): уровень нового периода неизвестен, а положение относительно других строк того же периода переносится", "cost": 1.0, "for": "time"},
     {"id": "ctx_norm_keep", "desc": "нормированный контекст добавляется к сырому (сырой не удаляется)", "cost": 1.0, "for": "time"},
     {"id": "ctx_lag", "desc": "изменение нормированного контекста относительно прошлого периода той же сущности", "cost": 1.0, "for": "time"},
+    {"id": "recency", "desc": "веса свежести: поздние периоды train важнее при обучении (тест — следующий период)", "cost": 1.0, "for": "time"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
@@ -58,7 +59,7 @@ SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в мет
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
 SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
 # структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
-STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag"]
+STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
 REG_V5_COMPAT = True
@@ -72,9 +73,9 @@ DEFAULT_ORDER = {
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
-    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 
 
@@ -280,7 +281,11 @@ class Researcher:
             if cfg.get("entity") and self.entity is not None and self.entity.key:
                 self.entity.use_lags = bool(cfg.get("entity_lags"))
                 extra_fn = self.entity.build
-            row_w = self.adv_train_weight() if cfg.get("row_weight") == "adv" else None
+            row_w = None
+            if cfg.get("row_weight") == "adv":
+                row_w = self.adv_train_weight()
+            elif cfg.get("row_weight") == "recency":
+                row_w = self.recency_weight()
             offset = self._entity_offsets(cfg["resid"]) if cfg.get("resid") else None
             if cfg.get("resid") and offset is None:
                 raise RuntimeError("остаток по сущности недоступен (нет ключа/времени)")
@@ -401,6 +406,8 @@ class Researcher:
             default = [h for h in default if h not in ("ctx_norm", "ctx_norm_keep", "ctx_lag")]
         if getattr(self, "ctx_lag_feats", None) is None:
             default = [h for h in default if h != "ctx_lag"]
+        if not self.refit_full or REG_V5_COMPAT:
+            default = [h for h in default if h != "recency"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -490,6 +497,8 @@ class Researcher:
             c = {**base, "ctx_norm": True, "drop_features": sorted(set(base.get("drop_features") or []) - ctx)}
         elif hid == "ctx_lag":
             c = {**base, "ctx_norm": True, "ctx_lag": True}
+        elif hid == "recency":
+            c = {**base, "row_weight": "recency"}
         elif hid == "cw_balanced":
             c = {**base, "class_weight": "balanced"}
         elif hid == "cw_sqrt":
@@ -643,6 +652,16 @@ class Researcher:
         LOG.info("остаток по сущности (%s): база известна для %.1f%% train и %.1f%% test строк", col,
                  100 * np.mean(~np.isnan(tr_feat[col].values.astype(float))), 100 * np.mean(~np.isnan(te_feat[col].values.astype(float))))
         return out
+
+    def recency_weight(self, alpha: float = 2.0) -> np.ndarray | None:
+        """Веса свежести: линейно от 1 (самый ранний период) до 1+alpha (последний период train)."""
+        if not self.spec.time_col or self.spec.time_col not in self.train.columns:
+            return None
+        t = pd.to_numeric(self.train[self.spec.time_col], errors="coerce").values.astype(float)
+        t = np.where(np.isnan(t), np.nanmin(t), t)
+        span = max(1.0, float(np.nanmax(t) - np.nanmin(t)))
+        w = 1.0 + alpha * (t - np.nanmin(t)) / span
+        return w / w.mean()
 
     def adv_train_weight(self) -> np.ndarray | None:
         """Веса строк для обучения по «похожести на тест» (importance weighting), нормированы к среднему 1."""

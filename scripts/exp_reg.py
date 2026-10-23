@@ -44,7 +44,7 @@ TFS = {"none": (lambda v: v, lambda v: v), "sqrt": (lambda v: np.sqrt(np.clip(v,
        "log1p": (lambda v: np.log1p(np.clip(v, 0, None)), lambda v: np.expm1(np.clip(v, -20, 50)))}
 
 
-def fit_predict(model, Xtr, ytr, Xva, yva, Xte, sqrt=True, seed=42, tf=None):
+def fit_predict(model, Xtr, ytr, Xva, yva, Xte, sqrt=True, seed=42, tf=None, w=None):
     if tf is None:
         tf = "sqrt" if sqrt else "none"
     f, g = TFS[tf]
@@ -53,13 +53,13 @@ def fit_predict(model, Xtr, ytr, Xva, yva, Xte, sqrt=True, seed=42, tf=None):
         m = lgb.LGBMRegressor(n_estimators=600 if fast else 4000, learning_rate=0.1 if fast else 0.03, num_leaves=63,
                               min_child_samples=20, subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=1.0,
                               n_jobs=N_JOBS, random_state=seed, verbose=-1)
-        m.fit(Xtr, f(ytr), eval_set=[(Xva, f(yva))], callbacks=[lgb.early_stopping(50 if fast else 150, verbose=False)])
+        m.fit(Xtr, f(ytr), sample_weight=w, eval_set=[(Xva, f(yva))], callbacks=[lgb.early_stopping(50 if fast else 150, verbose=False)])
         return g(m.predict(Xva)), g(m.predict(Xte)), int(m.best_iteration_), pd.Series(m.booster_.feature_importance("gain"), index=Xtr.columns)
     depth = 7 if model == "xgb" else 9
     m = xgb.XGBRegressor(n_estimators=4000, learning_rate=0.05, max_depth=depth, subsample=0.8, colsample_bytree=0.8,
                          min_child_weight=1 if model == "xgb" else 5, reg_lambda=1.0, tree_method="hist", enable_categorical=True,
                          max_cat_to_onehot=4, n_jobs=N_JOBS, random_state=seed, early_stopping_rounds=100, verbosity=0)
-    m.fit(Xtr, f(ytr), eval_set=[(Xva, f(yva))], verbose=False)
+    m.fit(Xtr, f(ytr), sample_weight=w, eval_set=[(Xva, f(yva))], verbose=False)
     return g(m.predict(Xva)), g(m.predict(Xte)), int(m.best_iteration), None
 
 
@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--variants", default="v0,v1,v2,v3,v4,v5,v6")
     ap.add_argument("--models", default="lgb,xgb")
     ap.add_argument("--seeds", default="42,7,2024")
+    ap.add_argument("--no-lags", action="store_true")
     ap.add_argument("--out", default="C:/Users/Vaint/alfa_runs/exp_reg")
     args = ap.parse_args()
     out_dir = Path(args.out)
@@ -94,8 +95,9 @@ def main():
     ent = EntityEncoder(train, test, feature_cols, y, "regression", TCOL, 1)
     key = ent.search_key()
     log("ключ:", key)
-    ent.choose_lag_cols([c for c in fb.types.numeric if c not in set(ctx_all)])
-    ent.use_lags = True
+    if not args.no_lags:
+        ent.choose_lag_cols([c for c in fb.types.numeric if c not in set(ctx_all)])
+    ent.use_lags = not args.no_lags
     e_tr, _, e_te = ent.build(None, None)
     gid = ent._codes(key)
     g_tr, g_te = gid[:n], gid[n:]
@@ -232,6 +234,13 @@ def main():
         "v11": dict(desc="v7 + log1p-таргет", extra=["zctx"], keep_ctx=True, tf="log1p"),
         "v12": dict(desc="v7 + лаги z-контекста по сущности (изменение относительного климата)", extra=["zctx", "zlag"], keep_ctx=True),
         "v13": dict(desc="v7 без sqrt", extra=["zctx"], keep_ctx=True, tf="none"),
+        "v14": dict(desc="база + веса свежести 0.5", extra=[], recency=0.5),
+        "v15": dict(desc="база + веса свежести 1.0", extra=[], recency=1.0),
+        "v16": dict(desc="база + веса свежести 2.0", extra=[], recency=2.0),
+        "v17": dict(desc="z-контекст + свежесть 2.0", extra=["zctx"], recency=2.0),
+        "v18": dict(desc="уровень по группам + свежесть 2.0", extra=["lvl"], recency=2.0),
+        "v19": dict(desc="z-контекст + лаги z + свежесть 2.0", extra=["zctx", "zlag"], recency=2.0),
+        "v20": dict(desc="свежесть 3.0", extra=[], recency=3.0),
     }
     extras = {"ext": (ext_tr, ext_te), "lvl": (lvl_tr, lvl_te), "zctx": (zc_tr, zc_te), "rctx": (rk_tr, rk_te), "zlag": (zl_tr, zl_te)}
     results = []
@@ -246,18 +255,52 @@ def main():
         t0 = time.time()
         per_model = {m: [] for m in args.models.split(",")}
         blend_scores = []
+        seg_rows = []
         for tr_idx, va_idx, keep in folds:
             preds = {}
+            va_m = va_idx[keep]  # ранняя остановка и оценка — только по строкам в маске (как в агенте)
+            w_tr = None
+            if cfg.get("recency"):
+                tt = t[tr_idx].astype(float)
+                w_tr = 1.0 + cfg["recency"] * (tt - tt.min()) / max(1.0, tt.max() - tt.min())
             for model in per_model:
                 ps = []
                 for sd in seeds:
-                    pva, _, it, _ = fit_predict(model, Xv.iloc[tr_idx], y[tr_idx], Xv.iloc[va_idx], y[va_idx], Xtv.iloc[:5],
-                                                sqrt=cfg.get("sqrt", True), seed=sd, tf=cfg.get("tf"))
+                    pva, _, it, _ = fit_predict(model, Xv.iloc[tr_idx], y[tr_idx], Xv.iloc[va_m], y[va_m], Xv.iloc[va_idx],
+                                                sqrt=cfg.get("sqrt", True), seed=sd, tf=cfg.get("tf"), w=w_tr)
                     ps.append(pva)
+                # pva — предсказание на строках маски, второй выход (тест-аргумент) — на всех строках валидации
                 preds[model] = np.mean(ps, axis=0)
-                per_model[model].append((rmse(y[va_idx], preds[model], keep), rmse(y[va_idx], preds[model])))
+                per_model[model].append((rmse(y[va_m], preds[model]), float("nan")))
             blend = np.mean(list(preds.values()), axis=0)
-            blend_scores.append((rmse(y[va_idx], blend, keep), rmse(y[va_idx], blend)))
+            blend_scores.append((rmse(y[va_m], blend), float("nan")))
+            # модель только по атрибутам (без истории сущности) для строк без истории
+            ent_cols = [c for c in Xv.columns if c.startswith("ent_") or c.startswith("lag_") or c.startswith("dlag_")]
+            Xa = Xv.drop(columns=ent_cols)
+            pa, _, _, _ = fit_predict("lgb", Xa.iloc[tr_idx], y[tr_idx], Xa.iloc[va_m], y[va_m], Xa.iloc[va_idx[:5]],
+                                      sqrt=cfg.get("sqrt", True), seed=42, tf=cfg.get("tf"), w=w_tr)
+            nohist = e_tr["ent_cnt"].values[va_m] <= 0
+            mixed = blend.copy()
+            mixed[nohist] = pa[nohist]
+            mixed2 = blend.copy()
+            mixed2[nohist] = 0.5 * (pa[nohist] + blend[nohist])
+            log(f"  строки без истории: бленд {rmse(y[va_m][nohist], blend[nohist]):.2f}, модель по атрибутам {rmse(y[va_m][nohist], pa[nohist]):.2f}, "
+                f"среднее {rmse(y[va_m][nohist], 0.5 * (pa[nohist] + blend[nohist])):.2f} | всего: бленд {rmse(y[va_m], blend):.3f}, замена {rmse(y[va_m], mixed):.3f}, полусмесь {rmse(y[va_m], mixed2):.3f}")
+            # линейная калибровка по OOF (в пределах фолда, 2 параметра)
+            A = np.vstack([np.ones_like(blend), blend]).T
+            coef = np.linalg.lstsq(A, y[va_m], rcond=None)[0]
+            log(f"  калибровка a+b*pred: a={coef[0]:.2f} b={coef[1]:.3f} -> RMSE {rmse(y[va_m], A @ coef):.3f} (было {rmse(y[va_m], blend):.3f})")
+            # разбор остатков бленда по сегментам
+            err = (y[va_m] - blend) ** 2
+            seg = pd.DataFrame({"err": err, "hist": e_tr["ent_cnt"].values[va_m] > 0,
+                                "ftype": train["facility_type"].values[va_m], "state": train["State_Factor"].values[va_m],
+                                "y": y[va_m]})
+            seg_rows.append(seg)
+        seg = pd.concat(seg_rows)
+        log("  RMSE по истории сущности: " + json.dumps({str(k): [round(float(np.sqrt(v.err.mean())), 2), len(v)] for k, v in seg.groupby("hist")}))
+        log("  доля суммы ошибок по y: " + json.dumps({str(k): round(float(v.err.sum() / seg.err.sum()), 3) for k, v in seg.groupby(pd.cut(seg.y, [0, 50, 100, 200, 400, 2000]))}))
+        top = seg.groupby("ftype").err.agg(["sum", "size"]).sort_values("sum", ascending=False).head(6)
+        log("  типы зданий с наибольшей суммой ошибок: " + json.dumps({k: [round(float(v["sum"] / seg.err.sum()), 3), int(v["size"])] for k, v in top.iterrows()}))
         r = {"variant": v, "desc": cfg["desc"], "n_features": Xv.shape[1], "sec": round(time.time() - t0),
              "blend_masked": round(float(np.mean([b[0] for b in blend_scores])), 3),
              "blend_folds": [round(b[0], 3) for b in blend_scores], "blend_full": [round(b[1], 3) for b in blend_scores]}
