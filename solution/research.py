@@ -47,6 +47,7 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "drop_shift", "desc": "убрать признаки, по которым тест сильнее всего отличается от train (adversarial validation)", "cost": 1.0, "for": "all"},
     {"id": "shift_weights", "desc": "обучение с весами «похожести строки на тест» (importance weighting при сдвиге)", "cost": 1.0, "for": "all"},
     {"id": "entity_resid", "desc": "регрессия на остаток от истории сущности: таргет минус последнее известное значение у той же сущности", "cost": 1.3, "for": "time"},
+    {"id": "ctx_norm", "desc": "контекстные признаки нормируются внутри периода (z-score): уровень нового периода неизвестен, а положение относительно других строк того же периода переносится", "cost": 1.0, "for": "time"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
@@ -55,7 +56,7 @@ SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в мет
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
 SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
 # структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
-STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all"]
+STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
 REG_V5_COMPAT = True
@@ -66,9 +67,9 @@ DEFAULT_ORDER = {
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
-    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 
 
@@ -176,6 +177,11 @@ class Researcher:
                 self.profile["context_cols_all"] = len(self.context_cols_all)
         except Exception as e:  # noqa: BLE001
             LOG.warning("поиск контекстных признаков не удался: %s", e)
+        self.ctx_norm_feats: tuple[pd.DataFrame, pd.DataFrame] | None = None
+        try:
+            self._build_ctx_norm()
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("нормировка контекстных признаков не удалась: %s", e)
         # adversarial validation: если тест заметно отличается от train, метрика взвешивается по «похожести на тест»
         if not spec.time_col:
             try:
@@ -252,6 +258,10 @@ class Researcher:
             drop = [_sanitize_name(c) for c in (cfg.get("drop_features") or [])]
             if drop:
                 X, Xt = X.drop(columns=drop, errors="ignore"), Xt.drop(columns=drop, errors="ignore")
+            if cfg.get("ctx_norm") and self.ctx_norm_feats is not None:
+                ztr, zte = self.ctx_norm_feats
+                X = pd.concat([X.reset_index(drop=True), ztr.reset_index(drop=True)], axis=1)
+                Xt = pd.concat([Xt.reset_index(drop=True), zte.reset_index(drop=True)], axis=1)
             extra_fn = None
             if cfg.get("entity") and self.entity is not None and self.entity.key:
                 self.entity.use_lags = bool(cfg.get("entity_lags"))
@@ -361,6 +371,8 @@ class Researcher:
             default = [h for h in default if h != "shift_weights"]
         if spec.task_type != REGRESSION or self.entity is None or not self.entity.key or REG_V5_COMPAT:
             default = [h for h in default if h != "entity_resid"]
+        if self.ctx_norm_feats is None or REG_V5_COMPAT:
+            default = [h for h in default if h != "ctx_norm"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -440,6 +452,10 @@ class Researcher:
             c = {**base, "target_tf": "sqrt"}
         elif hid == "entity_resid":
             c = {**base, "entity": True, "resid": "last", "target_tf": "none"}
+        elif hid == "ctx_norm":
+            # сырые контекстные признаки (и коррелирующие с ними) заменяются нормированными внутри периода
+            c = {**base, "ctx_norm": True,
+                 "drop_features": sorted(set(base.get("drop_features") or []) | set(self.context_cols_all or self.context_cols))}
         elif hid == "cw_balanced":
             c = {**base, "class_weight": "balanced"}
         elif hid == "cw_sqrt":
@@ -484,6 +500,36 @@ class Researcher:
         заметно, — поэтому решает честная CV, допуск лишь покрывает «равные в пределах шума» случаи
         (например, индексоподобный признак, бесполезный для теста)."""
         return 0.005 if self.adv_auc >= 0.8 else 0.0
+
+    def _build_ctx_norm(self) -> None:
+        """z-score контекстных признаков внутри периода (train — по своим периодам, test — по своим):
+        уровень периода (например, погода года) неизвестен для нового периода, а относительное положение
+        строки среди строк того же периода переносится на тест."""
+        self.ctx_norm_feats = None
+        if not (self.spec.time_col and self.context_cols):
+            return
+        tcol = self.spec.time_col
+        p_tr = pd.to_numeric(self.train[tcol], errors="coerce").values.astype(float)
+        p_te = pd.to_numeric(self.test[tcol], errors="coerce").values.astype(float)
+        out_tr: dict[str, np.ndarray] = {}
+        out_te: dict[str, np.ndarray] = {}
+        for c in self.context_cols:
+            v_tr = pd.to_numeric(self.train[c], errors="coerce").values.astype(float)
+            v_te = pd.to_numeric(self.test[c], errors="coerce").values.astype(float)
+            z_tr = np.full(len(v_tr), np.nan)
+            z_te = np.full(len(v_te), np.nan)
+            for arr, per, z in ((v_tr, p_tr, z_tr), (v_te, p_te, z_te)):
+                for T in np.unique(per[~np.isnan(per)]):
+                    m = per == T
+                    vals = arr[m]
+                    if np.all(np.isnan(vals)):
+                        continue
+                    mu, sd = float(np.nanmean(vals)), float(np.nanstd(vals))
+                    z[m] = (vals - mu) / (sd if sd > 1e-12 else 1.0)
+            name = "zctx_" + _sanitize_name(c)
+            out_tr[name], out_te[name] = z_tr.astype("float32"), z_te.astype("float32")
+        self.ctx_norm_feats = (pd.DataFrame(out_tr), pd.DataFrame(out_te))
+        LOG.info("контекстные признаки, нормированные внутри периода: %d (гипотеза ctx_norm)", len(out_tr))
 
     def _entity_offsets(self, kind: str) -> tuple[np.ndarray, np.ndarray] | None:
         """Базовый уровень таргета по истории сущности (последнее значение / среднее по прошлым периодам)

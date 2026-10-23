@@ -157,6 +157,20 @@ def main():
             te_out["zctx_" + _sanitize_name(c)] = ((v_te - mu) / (sd if sd and sd > 0 else 1.0)).values
         return pd.DataFrame(tr_out).astype("float32"), pd.DataFrame(te_out).astype("float32")
 
+    def ctx_rank():
+        tr_out, te_out = {}, {}
+        for c in ctx:
+            v_tr = pd.to_numeric(train[c], errors="coerce")
+            v_te = pd.to_numeric(test[c], errors="coerce")
+            r_tr = np.full(n, np.nan)
+            for T in np.unique(t):
+                m = t == T
+                r_tr[m] = v_tr[m].rank(pct=True).values
+            tr_out["rctx_" + _sanitize_name(c)] = r_tr
+            te_out["rctx_" + _sanitize_name(c)] = v_te.rank(pct=True).values
+        return pd.DataFrame(tr_out).astype("float32"), pd.DataFrame(te_out).astype("float32")
+
+    rk_tr, rk_te = ctx_rank()
     ext_tr, ext_te = ext_history()
     lvl_tr, lvl_te = group_level()
     zc_tr, zc_te = ctx_norm()
@@ -184,13 +198,17 @@ def main():
         "v4": dict(desc="+ контекст, нормированный внутри периода", extra=["zctx"]),
         "v5": dict(desc="всё вместе", extra=["ext", "lvl", "zctx"]),
         "v6": dict(desc="база без sqrt", extra=[], sqrt=False),
+        "v7": dict(desc="z-контекст + сырой контекст (не удалять)", extra=["zctx"], keep_ctx=True),
+        "v8": dict(desc="ранги контекста внутри периода", extra=["rctx"]),
+        "v9": dict(desc="z-контекст + ранги", extra=["zctx", "rctx"]),
     }
-    extras = {"ext": (ext_tr, ext_te), "lvl": (lvl_tr, lvl_te), "zctx": (zc_tr, zc_te)}
+    extras = {"ext": (ext_tr, ext_te), "lvl": (lvl_tr, lvl_te), "zctx": (zc_tr, zc_te), "rctx": (rk_tr, rk_te)}
     results = []
     for v in args.variants.split(","):
         cfg = variants[v]
-        parts_tr = [X[base_cols], e_tr] + [extras[e][0] for e in cfg["extra"]]
-        parts_te = [Xt[base_cols], e_te] + [extras[e][1] for e in cfg["extra"]]
+        bc = list(X.columns) if cfg.get("keep_ctx") else base_cols
+        parts_tr = [X[bc], e_tr] + [extras[e][0] for e in cfg["extra"]]
+        parts_te = [Xt[bc], e_te] + [extras[e][1] for e in cfg["extra"]]
         Xv = pd.concat([p.reset_index(drop=True) for p in parts_tr], axis=1)
         Xtv = pd.concat([p.reset_index(drop=True) for p in parts_te], axis=1)
         seeds = [int(x) for x in args.seeds.split(",")]
