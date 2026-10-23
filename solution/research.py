@@ -20,7 +20,8 @@ from models import CVResult, ExperimentTimeout, masked_score, oof_mask, run_cv
 from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
 from task_parser import BINARY, MULTICLASS, REGRESSION, TaskSpec
-from validation import adversarial_weights, estimate_test_priors, is_better, make_folds, score, tune_class_weights
+from validation import (adversarial_weights, estimate_test_priors, is_better, make_folds, score, shift_feature_pruning,
+                        tune_class_weights)
 
 # ----------------------------------------------------------------- банк гипотез
 # cost — ориентировочная стоимость относительно быстрого baseline (×t0)
@@ -43,13 +44,19 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "drop_time", "desc": "убрать саму временную колонку (тест — новый период, модель не умеет экстраполировать)", "cost": 1.0, "for": "time"},
     {"id": "entity_lags", "desc": "лаги признаков сущности: значение в прошлом периоде и его изменение", "cost": 1.3, "for": "time"},
     {"id": "drop_context_all", "desc": "убрать контекстные признаки и всё, что с ними сильно коррелирует", "cost": 1.0, "for": "all"},
+    {"id": "drop_shift", "desc": "убрать признаки, по которым тест сильнее всего отличается от train (adversarial validation)", "cost": 1.0, "for": "all"},
+    {"id": "shift_weights", "desc": "обучение с весами «похожести строки на тест» (importance weighting при сдвиге)", "cost": 1.0, "for": "all"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
+MASK_UNSEEN_LEVELS = True  # маска невиданных категорий при валидации по времени (v4); False = валидация как в v3
+SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в метрике CV (adversarial validation)
+TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
+SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
 DEFAULT_ORDER = {
-    REGRESSION: ["lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["drop_shift", "shift_weights", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
@@ -99,6 +106,10 @@ class Researcher:
         self.refit_full = False
         self.cw_for: str | None = None  # для какого результата подобраны веса классов
         self.score_weight: np.ndarray | None = None  # веса строк в метрике (adversarial validation)
+        self.adv_raw: np.ndarray | None = None  # «сырые» веса похожести на тест (для обучения)
+        self.adv_auc = 0.0
+        self.shift_drop: list[str] = []  # признаки, «делающие» сдвиг train/test
+        self.feature_cols: list[str] = []
         self._study = None
         self._study_sig = None
 
@@ -109,6 +120,7 @@ class Researcher:
         tr = tr[tr[spec.target_col].notna()].reset_index(drop=True)
         self.train = tr
         feature_cols = [c for c in tr.columns if c not in (spec.target_col, spec.id_col) and c in self.test.columns]
+        self.feature_cols = feature_cols
         if spec.task_type == REGRESSION:
             self.y = tr[spec.target_col].astype(float).values
             self.classes, self.n_classes = [], 1
@@ -128,7 +140,7 @@ class Researcher:
         if spec.time_col and spec.time_col in tr.columns:
             periods = pd.to_numeric(tr[spec.time_col], errors="coerce").fillna(-1).values
         self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods)
-        if periods is not None:
+        if periods is not None and MASK_UNSEEN_LEVELS:
             self.folds = self._mask_unseen_levels(self.folds)
         self.n_splits = len(self.folds)
         self.refit_full = periods is not None and len(self.folds) <= 3 and len(np.unique(periods)) > 1 \
@@ -162,13 +174,21 @@ class Researcher:
         if not spec.time_col:
             try:
                 Xb, Xtb = self.features("base")
-                w, auc, top = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs)
+                w, auc, top, raw = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs, clip=SCORE_WEIGHT_CLIP)
+                self.adv_auc = auc
                 self.profile["adversarial_auc"] = round(auc, 3)
                 self.profile["shift_features"] = top[:5]
                 LOG.info("adversarial validation: AUC=%.3f, признаки сдвига %s", auc, top[:5])
                 if w is not None:
                     self.score_weight = w
+                    self.adv_raw = raw
                     LOG.info("метрика CV взвешена по похожести на тест (веса %.2f..%.2f)", w.min(), w.max())
+                    # какие признаки «делают» сдвиг: жадно убираем, пока тест не перестанет отличаться от train
+                    dropped, aucs = shift_feature_pruning(Xb, Xtb, n_jobs=self.n_jobs)
+                    self.shift_drop = dropped
+                    self.profile["shift_drop"] = dropped
+                    LOG.info("признаки сдвига для гипотезы drop_shift: %s (AUC по шагам %s)", dropped,
+                             [round(a, 3) for a in aucs])
             except Exception as e:  # noqa: BLE001
                 LOG.warning("adversarial validation не удалась: %s", e)
         self.lag_cols: list[str] = []
@@ -218,6 +238,8 @@ class Researcher:
     def experiment(self, name: str, cfg: dict[str, Any], time_limit: float) -> CVResult | None:
         """Запускает CV по конфигурации. Любая ошибка → None (гипотеза отклонена)."""
         t0 = time.time()
+        cfg = dict(cfg)
+        tol = float(cfg.pop("accept_tol", 0.0) or 0.0)  # допуск по CV (только для гипотез про сдвиг)
         best_before = self.best.score if self.best else None
         try:
             X, Xt = self.features(cfg.get("level", "base"))
@@ -228,23 +250,32 @@ class Researcher:
             if cfg.get("entity") and self.entity is not None and self.entity.key:
                 self.entity.use_lags = bool(cfg.get("entity_lags"))
                 extra_fn = self.entity.build
+            row_w = self.adv_train_weight() if cfg.get("row_weight") == "adv" else None
             res = run_cv(name, cfg.get("model", "lgb"), cfg.get("params", {}), X, self.y, Xt, self.folds, self.spec,
                          target_tf=cfg.get("target_tf", "none"), class_weight=cfg.get("class_weight"),
                          time_limit=time_limit, n_jobs=self.n_jobs, seed=cfg.get("seed", 42), n_classes=self.n_classes,
-                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight)
+                         extra_fn=extra_fn, refit_full=self.refit_full, score_weight=self.score_weight, row_weight=row_w)
             res.config = dict(cfg)
             self.results[name] = res
             self.prune_results()
             if cfg.get("model", "lgb") == "lgb" and cfg.get("params", {}).get("learning_rate", 0.1) <= 0.05                     and not name.startswith("tune_"):
                 self.t_full = max(30.0, 0.5 * self.t_full + 0.5 * res.elapsed)  # уточняем оценку времени полной модели
             improved = is_better(self.spec, res.score, best_before)
+            tolerated = (not improved and tol > 0 and best_before is not None and np.isfinite(res.score)
+                         and is_better(self.spec, res.score, best_before, -tol))
             self.xlog.add({"name": name, "status": "ok", "score": res.score, "best_before": best_before,
-                           "improved": improved, "elapsed": round(res.elapsed, 1), "config": cfg,
+                           "improved": improved, "tolerated": tolerated, "elapsed": round(res.elapsed, 1), "config": cfg,
                            "folds": [round(s, 5) for s in res.fold_scores]})
-            if improved:
+            if improved or tolerated:
                 self.best, self.best_cfg = res, dict(cfg)
-                LOG.info(">>> ПРИНЯТО %s: %s %s (было %s)", name, self.spec.metric, f"{res.score:.5f}",
-                         f"{best_before:.5f}" if best_before is not None else "-")
+                if tolerated:
+                    LOG.info(">>> ПРИНЯТО с допуском %s: %s %s (было %s; потеря в пределах %.1f%% ради устойчивости к сдвигу)",
+                             name, self.spec.metric, f"{res.score:.5f}", f"{best_before:.5f}", 100 * tol)
+                else:
+                    LOG.info(">>> ПРИНЯТО %s: %s %s (было %s)", name, self.spec.metric, f"{res.score:.5f}",
+                             f"{best_before:.5f}" if best_before is not None else "-")
+                if name == "drop_shift":
+                    self._after_shift_drop(cfg)
                 self.write_best(tag=name)
             else:
                 LOG.info("отклонено %s: %s не лучше %s", name, f"{res.score:.5f}",
@@ -314,6 +345,10 @@ class Researcher:
             default = [h for h in default if h != "drop_context_all"]
         if not self.lag_cols:
             default = [h for h in default if h != "entity_lags"]
+        if not self.shift_drop:
+            default = [h for h in default if h != "drop_shift"]
+        if self.adv_raw is None:
+            default = [h for h in default if h != "shift_weights"]
         # эвристические правки
         if spec.task_type == REGRESSION and not self.profile["target"].get("nonneg", True):
             default = [h for h in default if h not in ("log_target", "sqrt_target")]
@@ -344,6 +379,10 @@ class Researcher:
                 # "skip" от LLM — не исключение, а конец очереди: дешёвые гипотезы всё равно проверим, если хватит времени
                 order = [h for h in order if h not in skip] + [h for h in order if h in skip]
                 LOG.info("план от LLM: %s (%s)", order, str(ans.get("reason", ""))[:200])
+        # гипотезы про сдвиг train/test задают набор признаков и веса — они идут первыми независимо от плана LLM
+        pinned = [h for h in SHIFT_HYPOTHESES if h in default]
+        if pinned:
+            order = pinned + [h for h in order if h not in pinned]
         return order
 
     def replan(self, queue: list[str]) -> list[str]:
@@ -373,6 +412,7 @@ class Researcher:
     # ------------------------------------------------------------- конфигурации гипотез
     def cfg_for(self, hid: str) -> dict[str, Any] | None:
         base = dict(self.best_cfg) if self.best_cfg else {"model": "lgb", "level": "base", "params": {}}
+        base.pop("accept_tol", None)
         base["params"] = dict(base.get("params", {}))
         full_params = {"learning_rate": 0.03, "n_estimators": 5000, "num_leaves": 63, "early_stopping": 150}
         if hid == "lgb_full":
@@ -407,12 +447,55 @@ class Researcher:
             c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.context_cols))}
         elif hid == "drop_time":
             c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | {self.spec.time_col})}
+        elif hid == "drop_shift":
+            c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.shift_drop)),
+                 "accept_tol": self._shift_tolerance()}
+        elif hid == "shift_weights":
+            c = {**base, "row_weight": "adv"}
         else:
             return None
         # гипотезы о таргете/признаках проверяются на текущей лучшей модели (честное сравнение с лучшим результатом)
         if c.get("model") == "lgb" and not c.get("params"):
             c["params"] = {**full_params}
         return c
+
+    def _shift_tolerance(self) -> float:
+        """Допустимая относительная потеря CV ради устойчивости к сдвигу. Допуск крошечный (в пределах шума CV):
+        проверено на задаче 2, что удаление признаков сдвига не меняет предсказания на тесте, а CV теряет
+        заметно, — поэтому решает честная CV, допуск лишь покрывает «равные в пределах шума» случаи
+        (например, индексоподобный признак, бесполезный для теста)."""
+        return 0.005 if self.adv_auc >= 0.8 else 0.0
+
+    def adv_train_weight(self) -> np.ndarray | None:
+        """Веса строк для обучения по «похожести на тест» (importance weighting), нормированы к среднему 1."""
+        if self.adv_raw is None:
+            return None
+        w = np.clip(self.adv_raw, TRAIN_WEIGHT_CLIP[0], TRAIN_WEIGHT_CLIP[1])
+        return w / w.mean()
+
+    def _after_shift_drop(self, cfg: dict[str, Any]) -> None:
+        """После принятия drop_shift: результаты с признаками сдвига не участвуют в бленде (иначе бленд по CV
+        вернёт их обратно), а ключ сущности ищется заново без этих признаков."""
+        dropped = set(cfg.get("drop_features") or [])
+        if not dropped:
+            return
+        for name, r in list(self.results.items()):
+            if r is self.best:
+                continue
+            if not dropped <= set(r.config.get("drop_features") or []):
+                self.results.pop(name, None)
+        if self.entity is not None and self.entity.key:
+            try:
+                raw = {_sanitize_name(c): c for c in self.feature_cols}
+                excl = {raw.get(c, c) for c in dropped}
+                cols = [c for c in self.feature_cols if c not in excl]
+                ent = EntityEncoder(self.train, self.test, cols, self.y, self.spec.task_type, self.spec.time_col, self.n_classes)
+                key = ent.search_key()
+                self.entity = ent if key else None
+                self.profile["entity_key"] = key
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("повторный поиск сущности не удался: %s", e)
+                self.entity = None
 
     def model_factor(self, hid: str) -> float:
         """Поправка стоимости: гипотезы на текущей лучшей модели дороже, если это CatBoost/XGBoost."""

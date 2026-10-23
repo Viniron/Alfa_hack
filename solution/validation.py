@@ -146,9 +146,11 @@ def estimate_test_priors(proba_test: np.ndarray, prior_train: np.ndarray, n_iter
 
 
 def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0,
-                        max_rows: int = 150_000) -> tuple[np.ndarray | None, float, list[str]]:
-    """Adversarial validation: насколько тест отличается от train. Возвращает (веса train-строк, AUC, топ признаков сдвига).
-    Веса ∝ p(test|x)/(1-p), нормированы к медиане 1 и обрезаны в [0.3, 3]; None, если сдвига нет (AUC < 0.7)."""
+                        max_rows: int = 150_000, clip: tuple[float, float] = (0.3, 3.0)
+                        ) -> tuple[np.ndarray | None, float, list[str], np.ndarray | None]:
+    """Adversarial validation: насколько тест отличается от train.
+    Возвращает (веса train-строк для метрики, AUC, топ признаков сдвига, «сырые» веса без обрезки).
+    Веса ∝ p(test|x)/(1-p), нормированы к медиане 1 и обрезаны в clip; None, если сдвига нет (AUC < 0.7)."""
     import lightgbm as lgb
     from sklearn.model_selection import StratifiedKFold
 
@@ -168,15 +170,42 @@ def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, 
         g = pd.Series(clf.booster_.feature_importance("gain"), index=XX.columns)
         imp = g if imp is None else imp + g
     auc = float(skm.roc_auc_score(yy, p))
-    top = imp.sort_values(ascending=False).head(8).index.tolist() if imp is not None else []
+    top = imp.sort_values(ascending=False).head(12).index.tolist() if imp is not None else []
     if auc < 0.7:
-        return None, auc, top
+        return None, auc, top, None
     p_tr = np.clip(p[: len(idx_tr)], 1e-3, 1 - 1e-3)
-    w_sub = p_tr / (1 - p_tr)
-    w_sub = np.clip(w_sub / np.median(w_sub), 0.3, 3.0)
-    w = np.ones(n)
-    w[idx_tr] = w_sub
-    return w, auc, top
+    odds = p_tr / (1 - p_tr)
+    odds = odds / np.median(odds)
+    raw = np.ones(n)
+    raw[idx_tr] = odds
+    w = np.clip(raw, clip[0], clip[1])
+    return w, auc, top, raw
+
+
+def shift_feature_pruning(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0, auc_stop: float = 0.7,
+                          max_drop: int | None = None, max_rows: int = 60_000, time_limit: float = 150.0,
+                          min_gain: float = 0.05) -> tuple[list[str], list[float]]:
+    """Жадно удаляет признаки, по которым тест сильнее всего отличается от train (по gain adversarial-модели),
+    пока AUC не упадёт ниже auc_stop. Возвращает (удалённые признаки, AUC: до удаления и после каждого шага).
+    Если даже после max_drop признаков AUC снизился меньше чем на min_gain — сдвиг не «сидит» в отдельных
+    признаках (например, сдвиг долей классов), и список пуст."""
+    import time
+
+    deadline = time.time() + time_limit
+    cols = list(X.columns)
+    max_drop = max_drop or max(1, min(10, int(0.25 * len(cols))))
+    _, auc, top, _ = adversarial_weights(X[cols], X_test[cols], n_jobs=n_jobs, seed=seed, max_rows=max_rows)
+    dropped: list[str] = []
+    aucs = [auc]
+    while top and len(dropped) < max_drop and auc >= auc_stop and len(cols) > 2 and time.time() < deadline:
+        f = top[0]
+        cols.remove(f)
+        dropped.append(f)
+        _, auc, top, _ = adversarial_weights(X[cols], X_test[cols], n_jobs=n_jobs, seed=seed, max_rows=max_rows)
+        aucs.append(auc)
+    if dropped and aucs[0] - aucs[-1] < min_gain:
+        return [], aucs
+    return dropped, aucs
 
 
 def is_better(spec: TaskSpec, new: float, old: float | None, min_rel_gain: float = 0.0) -> bool:

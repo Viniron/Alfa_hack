@@ -310,8 +310,9 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
            X_test: pd.DataFrame, folds: list[tuple[np.ndarray, np.ndarray]], spec: TaskSpec,
            target_tf: str = "none", class_weight: str | None = None, time_limit: float = 600.0,
            n_jobs: int = 4, seed: int = 42, n_classes: int = 1, extra_fn=None, refit_full: bool = False,
-           score_weight: np.ndarray | None = None) -> CVResult:
+           score_weight: np.ndarray | None = None, row_weight: np.ndarray | None = None) -> CVResult:
     """extra_fn(tr_idx, va_idx) -> (extra_tr, extra_va, extra_test): фолд-зависимые признаки (история сущности).
+    row_weight: веса строк train при обучении (например, «похожесть на тест»); умножаются на веса классов.
     refit_full: после CV обучить модель на всём train (итераций = среднее лучших по фолдам) и предсказать тест ею,
     а не средним по фолдам — нужно, когда валидация «вперёд по времени» и последние периоды важнее всего."""
     t_start = time.time()
@@ -329,6 +330,9 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
     fitter = FITTERS[model_name]
     y_fit = tf.forward(y.astype(float)) if tf else y
     weights = class_sample_weight(y, class_weight, n_classes) if spec.task_type != REGRESSION else None
+    if row_weight is not None:
+        rw = np.asarray(row_weight, dtype=float)
+        weights = rw if weights is None else weights * rw
     n_folds = len(folds)
     n_fits = n_folds + (1 if refit_full else 0)
     best_iters: list[int] = []
