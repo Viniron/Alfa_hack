@@ -63,7 +63,7 @@ SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/
 STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
-REG_V5_COMPAT = True
+REG_V5_COMPAT = False
 # при валидации вперёд по времени фолдов мало (2–3) и разброс одной модели велик (на задаче 1 один и тот же
 # конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
 EVAL_SEEDS_TIME = 3
@@ -543,7 +543,7 @@ class Researcher:
         (мало фолдов, большой разброс) и не для проб тюнинга/сидов/медленных моделей."""
         if not self.refit_full or EVAL_SEEDS_TIME <= 1:
             return 1
-        if name.startswith(("tune_", "xtune_", "seed_", "slow_")):
+        if name.startswith(("tune_", "xtune_", "seed_")):
             return 1
         return EVAL_SEEDS_TIME
 
@@ -727,6 +727,17 @@ class Researcher:
                 continue
             self.results.pop(r.name, None)
 
+    def _family_close(self, fam: str, rel: float = 0.03) -> bool:
+        """Семейство моделей стоит дополнительных сидов, только если его лучший результат не хуже общего
+        лучшего более чем на rel (иначе сиды в бленд всё равно не попадут — время уходит зря)."""
+        singles = [r for r in self.results.values() if "blend" not in r.config and np.isfinite(r.score)]
+        fam_res = [r for r in singles if r.config.get("model") == fam]
+        if not fam_res:
+            return False
+        if self.spec.direction == "min":
+            return min(r.score for r in fam_res) <= min(r.score for r in singles) * (1 + rel)
+        return max(r.score for r in fam_res) >= max(r.score for r in singles) * (1 - rel)
+
     def _best_cfg_of_family(self, fam: str) -> dict[str, Any] | None:
         fam_res = [r for r in self.results.values() if r.config.get("model") == fam and "blend" not in r.config
                    and "seeds" not in r.config and np.isfinite(r.score)]
@@ -887,6 +898,9 @@ class Researcher:
                 avg_name = f"seed_avg_{base.get('model', 'lgb')}"
                 res = CVResult(name=avg_name, oof=oof, test_pred=np.mean([r.test_pred for r in same], axis=0), fold_scores=[],
                                score=sc, elapsed=0.0, config={**base, "seeds": names})
+                old_avg = self.results.get(avg_name)
+                if old_avg is not None and not is_better(self.spec, sc, old_avg.score):
+                    return  # прежнее усреднение (по уже вытесненным из памяти сидам) было не хуже — оставляем его
                 self.results[avg_name] = res
                 if is_better(self.spec, sc, self.best.score):
                     self.best = res
@@ -1062,34 +1076,43 @@ class Researcher:
         rounds = 0
         stale = 0
         slow_done: set[str] = set()
-        max_rounds = 24 if REG_V5_COMPAT else 48
+        # число раундов ограничено только бюджетом времени (память: prune_results держит ≤16 результатов);
+        # на платформе регрессия раньше заканчивала за ~час из трёх — остаток времени пропадал
+        max_rounds = 24 if REG_V5_COMPAT else 400
         while self.budget.has(2.0 * self.t_full) and rounds < max_rounds:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
+            # пока есть улучшения: нечётные раунды — тюнинг LightGBM, чётные — тюнинг XGBoost (если он есть);
+            # когда улучшений давно нет — тюнинг продолжается реже (каждый 8-й раунд, семейства по очереди)
             if stale < 3:
-                # пока есть улучшения: нечётные раунды — тюнинг LightGBM, чётные — тюнинг XGBoost (если он есть)
-                if rounds % 2 == 1:
-                    if self.budget.has(3.0 * self.t_full):
-                        safe_call("extra_tuning", self.run_tuning, True)
-                elif not REG_V5_COMPAT and self.budget.has(4.5 * self.t_full) and self._best_cfg_of_family("xgb") is not None:
-                    safe_call("extra_tuning_xgb", self.run_tuning, True, "xgb")
+                fam_t = "lgb" if rounds % 2 == 1 else "xgb"
+            elif rounds % 8 == 0:
+                fam_t = "lgb" if (rounds // 8) % 2 == 1 else "xgb"
             else:
+                fam_t = None
+            if fam_t == "lgb" and self.budget.has(3.0 * self.t_full):
+                safe_call("extra_tuning", self.run_tuning, True)
+            elif fam_t == "xgb" and not REG_V5_COMPAT and self.budget.has(4.5 * self.t_full) \
+                    and self._best_cfg_of_family("xgb") is not None:
+                safe_call("extra_tuning_xgb", self.run_tuning, True, "xgb")
+            if stale >= 3:
                 # улучшений давно нет — пробуем «медленные» версии лучших моделей (меньший шаг, больше деревьев)
                 for fam in ("lgb", "xgb"):
                     cfg = self._best_cfg_of_family(fam)
-                    if cfg is None or fam in slow_done or not self.budget.has(4.0 * self.t_full):
+                    n_s = self.eval_seeds(f"slow_{fam}")
+                    if cfg is None or fam in slow_done or not self.budget.has(4.0 * self.t_full * n_s):
                         continue
                     slow_done.add(fam)
                     pr = dict(cfg.get("params", {}))
                     pr["learning_rate"] = max(0.005, pr.get("learning_rate", 0.05) / 2)
                     pr["n_estimators"] = int(pr.get("n_estimators", 3000) * 2)
                     pr["early_stopping"] = max(200, pr.get("early_stopping", 100))
-                    limit = min(self.budget.remaining_for_research() * 0.5, 4.0 * self.t_full)
+                    limit = min(self.budget.remaining_for_research() * 0.5, 4.0 * self.t_full * n_s)
                     safe_call(f"slow_{fam}", self.experiment, f"slow_{fam}", {**cfg, "params": pr}, limit)
             for fam in ("lgb", "xgb", "cb"):
                 cfg = self._best_cfg_of_family(fam)
-                if cfg is None or not self.budget.has(2.0 * self.t_full):
+                if cfg is None or not self.budget.has(2.0 * self.t_full) or not self._family_close(fam):
                     continue
                 safe_call(f"extra_seeds_{fam}", self.run_seeds, (100 + rounds,), cfg)
             safe_call("extra_blend", self.run_blend)
