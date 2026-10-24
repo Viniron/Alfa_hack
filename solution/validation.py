@@ -225,7 +225,8 @@ def labels_from_proba(proba: np.ndarray, class_weights: np.ndarray | None = None
 
 
 def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_rounds: int = 3,
-                       time_limit: float = 120.0, sample_weight: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+                       time_limit: float = 120.0, sample_weight: np.ndarray | None = None,
+                       clip: tuple[float, float] | None = (1 / 3, 3.0)) -> tuple[np.ndarray, float]:
     """Координатный подбор множителей вероятностей классов под метрику (macro F1 и т.п.) по OOF.
     Возвращает (веса, метрика с весами). Ограничен по времени."""
     import time
@@ -247,7 +248,7 @@ def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_
             cur = w[j]
             best_v = cur
             for g in grid:
-                w[j] = float(np.clip(cur * g, 1 / 3, 3.0))  # множители не уходят в крайности: при сдвиге данных это переобучение
+                w[j] = float(np.clip(cur * g, clip[0], clip[1])) if clip else float(cur * g)  # clip: множители не уходят в крайности
                 s = score(spec, y_true, labels_from_proba(proba, w), sample_weight)
                 if (spec.direction == "max" and s > best + 1e-6) or (spec.direction == "min" and s < best - 1e-6):
                     best, best_v, improved = s, w[j], True

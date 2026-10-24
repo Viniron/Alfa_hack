@@ -53,7 +53,8 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "recency", "desc": "веса свежести: поздние периоды train важнее при обучении (тест — следующий период)", "cost": 1.0, "for": "time"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
-APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке отключена: при сдвиге признаков оценка врёт
+APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке (v2: включена; v5/v6: выключена — на public 17.0 против 15.8)
+CLASS_WEIGHT_CLIP: tuple[float, float] | None = (1 / 3, 3.0)  # обрезка множителей классов (v2: None)
 MASK_UNSEEN_LEVELS = True  # маска невиданных категорий при валидации по времени (v4); False = валидация как в v3
 SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в метрике CV (adversarial validation)
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
@@ -958,7 +959,7 @@ class Researcher:
             return
         m = oof_mask(self.best.oof)
         sw = None if self.score_weight is None else self.score_weight[m]
-        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m], sample_weight=sw)
+        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m], sample_weight=sw, clip=CLASS_WEIGHT_CLIP)
         if is_better(self.spec, s, self.best.score, 1e-4):
             self.class_weights, self.cw_for = w, self.best.name
             self.xlog.add({"name": "class_weight_tuning", "status": "ok", "score": s, "improved": True,
