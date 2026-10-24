@@ -19,9 +19,9 @@ from entity import EntityEncoder, context_columns
 from models import CVResult, ExperimentTimeout, masked_score, oof_mask, run_cv
 from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
-from task_parser import BINARY, MULTICLASS, REGRESSION, TaskSpec
-from validation import (adversarial_weights, estimate_test_priors, is_better, make_folds, score, shift_feature_pruning,
-                        tune_class_weights)
+from task_parser import BINARY, LABEL_METRICS, MULTICLASS, REGRESSION, TaskSpec
+from validation import (adversarial_weights, duplicate_groups, estimate_test_priors, is_better, make_folds, score,
+                        shift_feature_pruning, tune_class_weights_cv)
 
 # ----------------------------------------------------------------- банк гипотез
 # cost — ориентировочная стоимость относительно быстрого baseline (×t0)
@@ -51,6 +51,8 @@ HYPOTHESES: list[dict[str, Any]] = [
     {"id": "ctx_norm_keep", "desc": "нормированный контекст добавляется к сырому (сырой не удаляется)", "cost": 1.0, "for": "time"},
     {"id": "ctx_lag", "desc": "изменение нормированного контекста относительно прошлого периода той же сущности", "cost": 1.0, "for": "time"},
     {"id": "recency", "desc": "веса свежести: поздние периоды train важнее при обучении (тест — следующий период)", "cost": 1.0, "for": "time"},
+    {"id": "huber", "desc": "устойчивая функция потерь Huber на текущей модели (выбросы таргета меньше тянут предсказание)", "cost": 1.0, "for": "regression"},
+    {"id": "extra_trees", "desc": "ExtraTrees (случайные пороги) — модель другого типа для разнообразия бленда", "cost": 1.0, "for": "all"},
 ]
 # cost — ориентировочная стоимость в единицах времени "полной" LightGBM-модели (t_full ≈ 3-5 × быстрый baseline)
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке (v2: включена; v5/v6: выключена — на public 17.0 против 15.8)
@@ -68,15 +70,15 @@ REG_V5_COMPAT = False
 # конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
 EVAL_SEEDS_TIME = 3
 DEFAULT_ORDER = {
-    REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "sqrt_target", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["drop_shift", "shift_weights", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "sqrt_target", "huber", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["drop_shift", "shift_weights", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
-    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "drop_time", "fe1", "sqrt_target", "log_target", "huber", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "cw_sqrt", "cw_balanced", "lgb_full", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["entity_te", "entity_lags", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency", "lgb_full", "cw_sqrt", "drop_time", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 
 
@@ -140,6 +142,13 @@ class Researcher:
             self.classes, self.n_classes = [], 1
         else:
             self.classes = sorted(tr[spec.target_col].unique().tolist(), key=lambda v: str(v))
+            if spec.task_type == BINARY and len(self.classes) == 2 and spec.positive_class is not None:
+                # порядок [отрицательный, положительный]: proba[:, 1] и F1 — по положительному классу
+                pos = [c for c in self.classes if str(c) == str(spec.positive_class)]
+                if pos and str(self.classes[1]) != str(pos[0]):
+                    self.classes = [c for c in self.classes if str(c) != str(pos[0])] + pos
+                    LOG.info("классы переупорядочены: отрицательный %r, положительный %r", self.classes[0], self.classes[1])
+            spec.classes = list(self.classes)
             mapping = {c: i for i, c in enumerate(self.classes)}
             self.y = tr[spec.target_col].map(mapping).astype(int).values
             self.n_classes = len(self.classes)
@@ -153,7 +162,16 @@ class Researcher:
         periods = None
         if spec.time_col and spec.time_col in tr.columns:
             periods = pd.to_numeric(tr[spec.time_col], errors="coerce").fillna(-1).values
-        self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods)
+        # группы точных дубликатов строк: при случайной CV одинаковые строки попадали и в train, и в валидацию
+        # (UNSW-NB15: 38% повторов) — CV завышалась, а тюнинг подгонялся под запоминание
+        self.dup_groups: np.ndarray | None = None
+        if periods is None:
+            try:
+                self.dup_groups = duplicate_groups(tr[feature_cols])
+                self.profile["duplicate_cv"] = self.dup_groups is not None
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("поиск дубликатов не удался: %s", e)
+        self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods, groups=self.dup_groups)
         if periods is not None and MASK_UNSEEN_LEVELS:
             self.folds = self._mask_unseen_levels(self.folds)
         self.n_splits = len(self.folds)
@@ -165,7 +183,8 @@ class Researcher:
         self.profile["validation"] = "time-forward" if self.refit_full else "kfold"
         # сущности и контекстные признаки
         try:
-            self.entity = EntityEncoder(tr, self.test, feature_cols, self.y, spec.task_type, spec.time_col, self.n_classes)
+            self.entity = EntityEncoder(tr, self.test, feature_cols, self.y, spec.task_type, spec.time_col, self.n_classes,
+                                        groups=self.dup_groups)
             key = self.entity.search_key()
             self.profile["entity_key"] = key
             self.profile["entity_test_coverage"] = round(self.entity.test_coverage, 3)
@@ -365,8 +384,10 @@ class Researcher:
         limit = max(120.0, min(900.0, self.budget.remaining_for_research() * 0.25))
         cfg = {"model": "lgb", "level": "base", "target_tf": "none", "class_weight": None,
                "params": {"learning_rate": 0.1, "n_estimators": 600, "num_leaves": 63, "early_stopping": 50}}
-        if spec.task_type != REGRESSION and self.profile["target"]["imbalance_ratio"] > 20:
-            cfg["class_weight"] = "sqrt"
+        if spec.task_type != REGRESSION and self.profile["target"]["imbalance_ratio"] > 20 and spec.metric != "logloss":
+            cfg["class_weight"] = "sqrt"  # при logloss веса классов портят калибровку вероятностей
+        if spec.task_type == REGRESSION and spec.metric == "rmsle" and self.profile["target"].get("nonneg", True):
+            cfg["target_tf"] = "log1p"  # RMSLE = RMSE в логарифмах: учимся сразу в нужной шкале
         t = time.time()
         res = self.experiment("baseline_lgb", cfg, time_limit=limit)
         # t0 — время одной (одно-сидовой) быстрой модели: при усреднении по сидам делим на их число
@@ -416,6 +437,10 @@ class Researcher:
             default = [h for h in default if h != "log_target"] + ["log_target"]
         if spec.task_type != REGRESSION and self.profile["target"]["imbalance_ratio"] < 3:
             default = [h for h in default if h not in ("cw_balanced",)]
+        if spec.task_type != REGRESSION and spec.metric == "logloss":
+            default = [h for h in default if h not in ("cw_balanced", "cw_sqrt")]
+        if spec.task_type == REGRESSION and spec.metric not in ("rmse", "mse", "r2"):
+            default = [h for h in default if h != "huber"]  # Huber — замена квадратичной потери; при L1-метриках она уже L1
         if not self.fb.types.categorical:
             default = [h for h in default if h != "catboost"] + ["catboost"]
         system = ("Ты ML-исследователь. Дан профиль данных и банк гипотез для улучшения табличной модели. "
@@ -500,6 +525,17 @@ class Researcher:
             c = {**base, "ctx_norm": True, "ctx_lag": True}
         elif hid == "recency":
             c = {**base, "row_weight": "recency"}
+        elif hid == "huber":
+            if self.spec.task_type != REGRESSION:
+                return None  # на остатке по сущности Huber уместен (хвосты остатков тяжёлые) — не исключаем
+            m = base.get("model", "lgb")
+            key, obj = {"lgb": ("objective", "huber"), "xgb": ("objective", "reg:pseudohubererror"),
+                        "cb": ("loss_function", "Huber")}.get(m, (None, None))
+            if key is None:
+                return None
+            c = {**base, "params": {**base["params"], key: obj}}
+        elif hid == "extra_trees":
+            c = {**base, "model": "et", "params": {"n_estimators": 300}}
         elif hid == "cw_balanced":
             c = {**base, "class_weight": "balanced"}
         elif hid == "cw_sqrt":
@@ -687,7 +723,8 @@ class Researcher:
                 raw = {_sanitize_name(c): c for c in self.feature_cols}
                 excl = {raw.get(c, c) for c in dropped}
                 cols = [c for c in self.feature_cols if c not in excl]
-                ent = EntityEncoder(self.train, self.test, cols, self.y, self.spec.task_type, self.spec.time_col, self.n_classes)
+                ent = EntityEncoder(self.train, self.test, cols, self.y, self.spec.task_type, self.spec.time_col, self.n_classes,
+                                    groups=self.dup_groups)
                 key = ent.search_key()
                 self.entity = ent if key else None
                 self.profile["entity_key"] = key
@@ -699,7 +736,7 @@ class Researcher:
         """Поправка стоимости: гипотезы на текущей лучшей модели дороже, если это CatBoost/XGBoost."""
         if hid == "catboost" and self.n_classes > 2:
             return max(1.0, self.n_classes / 4.0)  # MultiClass в CatBoost дорожает примерно линейно по числу классов
-        if hid in ("catboost", "xgboost", "lgb_full", "lgb_big", "lgb_dart_like", "lgb_tune"):
+        if hid in ("catboost", "xgboost", "lgb_full", "lgb_big", "lgb_dart_like", "lgb_tune", "extra_trees"):
             return 1.0
         m = self.best_cfg.get("model", "lgb") if self.best_cfg else "lgb"
         return {"cb": 2.5, "xgb": 1.5}.get(m, 1.0)
@@ -710,7 +747,7 @@ class Researcher:
         if self.best is not None:
             keep.add(self.best.name)
             keep |= set((self.best.config.get("blend") or {}).keys())
-        for fam in ("lgb", "xgb", "cb", "linear"):
+        for fam in ("lgb", "xgb", "cb", "et", "linear"):
             fam_res = [r for r in self.results.values() if r.config.get("model") == fam and "blend" not in r.config]
             if fam_res:
                 keep.add(min(fam_res, key=lambda r: r.score if self.spec.direction == "min" else -r.score).name)
@@ -967,19 +1004,26 @@ class Researcher:
     def run_class_weight_tuning(self) -> None:
         if self.best is None or self.spec.task_type == REGRESSION or self.best.oof.ndim != 2:
             return
-        if self.spec.metric not in ("macro_f1", "weighted_f1", "f1", "accuracy"):
+        if self.spec.metric not in LABEL_METRICS or self.spec.proba_columns:
             return
         if self.cw_for == self.best.name:
             return
         m = oof_mask(self.best.oof)
         sw = None if self.score_weight is None else self.score_weight[m]
-        w, s = tune_class_weights(self.spec, self.y[m], self.best.oof[m], sample_weight=sw, clip=CLASS_WEIGHT_CLIP)
-        if is_better(self.spec, s, self.best.score, 1e-4):
+        fold_id = np.full(len(self.y), -1)
+        for i, (_, va) in enumerate(self.folds):
+            fold_id[va] = i
+        # множители подбираются на одной половине фолдов и проверяются на другой: подгонка по 10 классам × сетке
+        # легко даёт +0.01 на OOF, которых нет на тесте
+        w, s, gain = tune_class_weights_cv(self.spec, self.y[m], self.best.oof[m], fold_id[m], sample_weight=sw,
+                                           clip=CLASS_WEIGHT_CLIP)
+        if w is not None and is_better(self.spec, s, self.best.score, 1e-4):
             self.class_weights, self.cw_for = w, self.best.name
             self.xlog.add({"name": "class_weight_tuning", "status": "ok", "score": s, "improved": True,
-                           "config": {"for": self.best.name, "weights": np.round(w, 3).tolist()}})
+                           "config": {"for": self.best.name, "weights": np.round(w, 3).tolist(), "cv_gain": round(gain, 5)}})
         else:
             self.class_weights, self.cw_for = None, None
+            self.xlog.add({"name": "class_weight_tuning", "status": "rejected", "score": s, "note": f"cv_gain={gain:+.5f}"})
         self.apply_prior_shift()
         self.write_best("class_weights")
 
@@ -1008,7 +1052,7 @@ class Researcher:
         вероятностям лучшей модели и наполовину (корень из отношения) корректируем множители классов."""
         if self.best is None or self.spec.task_type == REGRESSION or self.best.test_pred.ndim != 2:
             return
-        if self.spec.metric not in ("macro_f1", "weighted_f1", "f1", "accuracy"):
+        if self.spec.metric not in LABEL_METRICS or self.spec.proba_columns:
             return
         try:
             prior_tr = np.bincount(self.y, minlength=self.n_classes) / len(self.y)

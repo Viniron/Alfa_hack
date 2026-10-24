@@ -125,3 +125,95 @@ write_task("multi_none_label", tr, te, "level",
            "Файлы `train.csv`, `test.csv`, `sample_submission.csv` рядом с task.md.\n",
            sample=pd.DataFrame({"id": te["id"], "level": "NA"}), subdir=".")
 print("готово (7 задач)")
+
+# ---------------------------------------------------------------- v10: задачи с ответами (мини-зоопарк)
+ANS = ROOT / "_answers"
+ANS.mkdir(parents=True, exist_ok=True)
+import json  # noqa: E402
+
+
+def save_answers(name: str, ids, y, metric: str, kind: str, **extra):
+    pd.DataFrame({"id": ids, "y": y}).to_csv(ANS / f"{name}.csv", index=False)
+    (ANS / f"{name}.json").write_text(json.dumps({"metric": metric, "kind": kind, **extra}, ensure_ascii=False), encoding="utf-8")
+
+
+# 8. бинарная с метками fraud/legit (положительный класс — первый по алфавиту!), ROC-AUC, вероятность одной колонкой
+n = 6000
+df = base_features(n)
+logit = 1.5 * df["x1"] + 0.6 * (df["cat_b"] == "C") - 0.2 * df["x2"] + rng.normal(scale=0.8, size=n)
+df["status"] = np.where(logit > 1.0, "fraud", "legit")
+tr, te = df.iloc[:4200].copy(), df.iloc[4200:].copy()
+write_task("bin_fraud_legit", tr, te.drop(columns=["status"]), "status",
+           "# Fraud detection\n\nPredict whether a transaction is fraudulent. Target column `status` takes values "
+           "`fraud` and `legit`.\nFiles: `data/train.csv`, `data/test.csv`, `data/sample_submission.csv`.\n"
+           "Evaluation metric: ROC-AUC. Submit the probability of the `fraud` class in column `status`.\n",
+           sample=pd.DataFrame({"id": te["id"], "status": 0.0}))
+save_answers("bin_fraud_legit", te["id"].values, te["status"].values, "roc_auc", "proba", positive="fraud")
+
+# 9. мультикласс с форматом «колонка на класс» (вероятности), метрика logloss
+n = 5000
+df = base_features(n)
+sc = np.c_[df["x1"], 0.5 * df["x3"] / 50 - 0.5, (df["cat_a"] == "red") * 1.0 - 0.3] + rng.normal(scale=0.5, size=(n, 3))
+labels = np.array(["cat", "dog", "bird"])[sc.argmax(axis=1)]
+df["animal"] = labels
+tr, te = df.iloc[:3500].copy(), df.iloc[3500:].copy()
+write_task("multi_proba_cols", tr, te.drop(columns=["animal"]), "animal",
+           "# Классификация животных\n\nТри класса: cat, dog, bird. Таргет — колонка `animal`.\n"
+           "Файлы: `data/train.csv`, `data/test.csv`, `data/sample_submission.csv`.\n"
+           "Метрика — multiclass logloss. В ответе для каждого объекта — вероятности классов в колонках `cat`, `dog`, `bird`.\n",
+           sample=pd.DataFrame({"id": te["id"], "cat": 1 / 3, "dog": 1 / 3, "bird": 1 / 3}))
+save_answers("multi_proba_cols", te["id"].values, te["animal"].values, "logloss", "proba_columns", classes=["cat", "dog", "bird"])
+
+# 10. текстовая классификация: тема определяется словами (TF-IDF должен решать), macro F1
+n = 4000
+topics = {
+    "sport": ["матч", "гол", "команда", "тренер", "чемпионат", "игрок", "стадион", "победа"],
+    "finance": ["банк", "кредит", "ставка", "акции", "биржа", "инвестор", "прибыль", "валюта"],
+    "tech": ["процессор", "смартфон", "обновление", "приложение", "сервер", "код", "робот", "нейросеть"],
+    "health": ["врач", "лечение", "вакцина", "больница", "пациент", "диагноз", "симптом", "здоровье"],
+}
+filler = ["сегодня", "вчера", "новый", "очень", "также", "который", "после", "между", "однако", "возможно"]
+names = list(topics)
+y_t = rng.choice(names, size=n)
+texts = []
+for t in y_t:
+    words = list(rng.choice(topics[t], size=rng.integers(2, 5))) + list(rng.choice(filler, size=rng.integers(4, 10)))
+    rng.shuffle(words)
+    texts.append(" ".join(words))
+df = pd.DataFrame({"id": np.arange(n), "text": texts, "length_hint": [len(t) for t in texts], "topic": y_t})
+tr, te = df.iloc[:2800].copy(), df.iloc[2800:].copy()
+write_task("text_clf", tr, te.drop(columns=["topic"]), "topic",
+           "# Темы новостей\n\nОпределите тему короткого текста `text`: sport, finance, tech, health. Таргет `topic`.\n"
+           "Файлы `train.csv`, `test.csv`, `sample_submission.csv` рядом с task.md. Метрика macro F1.\n",
+           sample=pd.DataFrame({"id": te["id"], "topic": "sport"}), subdir=".")
+save_answers("text_clf", te["id"].values, te["topic"].values, "macro_f1", "label")
+
+# 11. классификация с 40% точных дубликатов строк (часть — с другими метками), macro F1
+n_u = 3000
+df = base_features(n_u)
+sc = 1.2 * df["x1"] + 0.8 * (df["cat_b"] == "A") + rng.normal(scale=0.6, size=n_u)
+df["kind"] = np.where(sc > 1.2, "high", np.where(sc < -0.6, "low", "mid"))
+dup = df.sample(2000, replace=True, random_state=1).copy()
+flip = rng.random(len(dup)) < 0.15
+dup.loc[flip, "kind"] = rng.choice(["high", "mid", "low"], size=int(flip.sum()))
+df = pd.concat([df, dup], ignore_index=True).sample(frac=1.0, random_state=2).reset_index(drop=True)
+df["id"] = np.arange(len(df))
+tr, te = df.iloc[:3600].copy(), df.iloc[3600:].copy()
+write_task("dup_clf", tr, te.drop(columns=["kind"]), "kind",
+           "# Сегмент клиента\n\nМногоклассовая классификация: `kind` (high / mid / low). Метрика macro F1.\n"
+           "Файлы: `data/train.csv`, `data/test.csv`, `data/sample_submission.csv`.\n",
+           sample=pd.DataFrame({"id": te["id"], "kind": "mid"}))
+save_answers("dup_clf", te["id"].values, te["kind"].values, "macro_f1", "label")
+
+# 12. регрессия с тяжёлыми хвостами шума и метрикой MAE (функция потерь должна стать L1)
+n = 5000
+df = base_features(n)
+noise = rng.standard_t(df=1.5, size=n) * 2.0
+df["duration"] = 10 + 4 * df["x1"] + 0.1 * df["x3"] + 3 * (df["cat_b"] == "E") + noise
+tr, te = df.iloc[:3500].copy(), df.iloc[3500:].copy()
+write_task("reg_mae_heavy", tr, te.drop(columns=["duration"]), "duration",
+           "# Длительность\n\nРегрессия: предсказать `duration`. Основная метрика — MAE (mean absolute error).\n"
+           "Файлы: `data/train.csv`, `data/test.csv`, `data/sample_submission.csv`.\n",
+           sample=pd.DataFrame({"id": te["id"], "duration": 0.0}))
+save_answers("reg_mae_heavy", te["id"].values, te["duration"].values, "mae", "value")
+print("готово (12 задач + ответы)")

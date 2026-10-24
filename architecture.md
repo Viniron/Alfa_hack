@@ -1,3 +1,21 @@
+# Архитектура решения v10 (слияние идей четырёх решений, 25.10.2026)
+
+v10 = v9 (регрессия v7 + добор времени до конца бюджета) + идеи трёх других решений команды. Что откуда взято и
+почему — `docs/DECISIONS.md` (запись «v10»); что делать дальше — `docs/ROADMAP_v10.md`. Балл на платформе: ещё не измерен.
+
+| Изменение | Откуда | Где в коде |
+|---|---|---|
+| CV по группам точных дубликатов строк (≥5% повторов): StratifiedGroupKFold / GroupKFold; внутренние фолды истории сущности — тоже по группам | диагност, «портфель» | `validation.duplicate_groups/make_folds`, `entity.build`, `research.prepare` |
+| Множители классов с перекрёстной проверкой (подбор на половине фолдов, проверка на другой; иначе половинные sqrt(w); иначе ничего) | диагност | `validation.tune_class_weights_cv`, `research.run_class_weight_tuning` |
+| Положительный класс бинарной задачи (LLM → текст условия → пары да/нет, fraud/legit… → колонка ответа → большее число → редкий класс); классы упорядочены [отрицательный, положительный] | «портфель» (зоопарк: AUC → 1−AUC) | `task_parser._choose_positive_class`, `research.prepare` |
+| Формат ответа «вероятность на класс» (колонка sample_submission на каждый класс) | «портфель» | `task_parser._match_proba_columns`, `submit._write_proba_columns` |
+| Текст → TF-IDF (1–2-граммы, 50k) → SVD(32); час в датах; категории >1000 уровней → редкие в `__RARE__`; id-подобные целые колонки удаляются | диагност, «портфель» | `preprocess` |
+| Метрики: smape, wape, medae, balanced_accuracy, micro F1, precision/recall macro, MCC, QWK, Gini→AUC; функция потерь под метрику (MAE-подобные → L1, MAPE → MAPE, RMSLE → log1p-таргет в baseline); при logloss без весов классов | диагност, «портфель» | `task_parser.METRIC_PATTERNS`, `validation.score`, `models.default_objective`, `research.run_baseline` |
+| Гипотезы `huber` (Huber-потеря на текущей модели, порог 0.8σ в шкале обучения) и `extra_trees` (ExtraTrees как кандидат бленда) | диагност, «портфель» | `models._fit_et`, `research.cfg_for` |
+| Мини-зоопарк с ответами: 5 новых синтетических задач (`data/private_like/_answers`), `scripts/run_synthetic.py` считает метрику на тесте | «портфель» | `scripts/make_synthetic.py`, `scripts/run_synthetic.py` |
+
+Ниже — описание v7, на которой v10 основана (цикл, модули, баллы).
+
 # Архитектура решения v7 mask on (`dist/solution_v7_mask_on.zip`)
 
 Версия, залитая 24.10.2026 в 10:01, md5 `b21356ee3bb5d6245c39643411573351`. Код — каталог `solution/` на коммите

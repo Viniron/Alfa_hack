@@ -23,19 +23,41 @@ MULTICLASS = "multiclass"
 # метрика → (направление, тип задачи-подсказка)
 METRIC_PATTERNS: list[tuple[str, str, str]] = [
     (r"\bmacro[\s_-]*f1\b|f1[\s_-]*macro|average\s*=\s*[\"']macro", "macro_f1", "max"),
-    (r"\bweighted[\s_-]*f1\b", "weighted_f1", "max"),
-    (r"\broc[\s_-]*auc\b|\bauc\b|auroc", "roc_auc", "max"),
+    (r"\bweighted[\s_-]*f1\b|f1[\s_-]*weighted", "weighted_f1", "max"),
+    (r"\bmicro[\s_-]*f1\b|f1[\s_-]*micro", "micro_f1", "max"),
     (r"\bpr[\s_-]*auc\b|average[\s_-]*precision", "pr_auc", "max"),
-    (r"\bf1\b|f1[\s_-]*score", "f1", "max"),
-    (r"\baccuracy\b|\bтопност", "accuracy", "max"),
-    (r"\blog[\s_-]*loss\b|cross[\s_-]*entropy|логлосс", "logloss", "min"),
-    (r"\brmsle\b", "rmsle", "min"),
+    (r"\broc[\s_-]*auc\b|\bauc\b|auroc|\bgini\b|джини", "roc_auc", "max"),
+    (r"\bf1\b|f1[\s_-]*score|f[\s-]*мера", "f1", "max"),
+    (r"\bbalanced[\s_-]*accuracy\b|сбалансированн\w+\s+точност", "balanced_accuracy", "max"),
+    (r"\baccuracy\b|\bтопност|доля правильных", "accuracy", "max"),
+    (r"\blog[\s_-]*loss\b|cross[\s_-]*entropy|логлосс|кросс[\s-]*энтроп", "logloss", "min"),
+    (r"\bmcc\b|matthews", "mcc", "max"),
+    (r"quadratic[\s_-]+weighted[\s_-]+kappa|\bqwk\b|квадратичн\w+\s+взвешенн\w+\s+капп", "qwk", "max"),
+    (r"\bprecision\b", "precision_macro", "max"),
+    (r"\brecall\b|\bполнот[аы]\b", "recall_macro", "max"),
+    (r"\brmsle\b|root mean squared log", "rmsle", "min"),
     (r"\brmse\b|root mean squared", "rmse", "min"),
+    (r"\bsmape\b|symmetric mean absolute percentage", "smape", "min"),
+    (r"\bwape\b|\bwmape\b|weighted (?:mean )?absolute percentage", "wape", "min"),
+    (r"\bmedae\b|median absolute error|медиан\w+ абсолютн", "medae", "min"),
     (r"\bmae\b|mean absolute error|средн\w+ абсолютн", "mae", "min"),
-    (r"\bmape\b", "mape", "min"),
+    (r"\bmape\b|mean absolute percentage", "mape", "min"),
     (r"\bmse\b|mean squared error", "mse", "min"),
     (r"\br2\b|r\^2|r²|коэффициент детерминации", "r2", "max"),
 ]
+CLS_METRICS = ("macro_f1", "weighted_f1", "micro_f1", "f1", "accuracy", "balanced_accuracy", "roc_auc", "pr_auc",
+               "logloss", "mcc", "qwk", "precision_macro", "recall_macro")
+REG_METRICS = ("rmse", "mae", "mse", "rmsle", "mape", "smape", "wape", "medae", "r2")
+LABEL_METRICS = ("macro_f1", "weighted_f1", "micro_f1", "f1", "accuracy", "balanced_accuracy", "mcc", "qwk",
+                 "precision_macro", "recall_macro")  # считаются по меткам → множители классов имеют смысл
+# пары «положительный/отрицательный» для бинарной задачи (нижний регистр, без пробелов)
+POSITIVE_TOKENS = {"1", "1.0", "true", "t", "yes", "y", "да", "positive", "pos", "fraud", "spam", "churn", "bad",
+                   "default", "malicious", "attack", "anomaly", "anomalous", "fail", "failure", "sick", "disease",
+                   "ill", "cancer", "risk", "defect", "faulty", "abnormal", "left", "exited", "win", "success", "click",
+                   "buy", "purchase", "convert", "converted", "уход", "отток", "мошенничество", "дефолт", "болен"}
+NEGATIVE_TOKENS = {"0", "0.0", "false", "f", "no", "n", "нет", "negative", "neg", "legit", "legitimate", "ham",
+                   "normal", "good", "ok", "healthy", "benign", "clean", "stay", "stayed", "none", "fine", "норма",
+                   "здоров", "нормальный"}
 
 
 PERIOD_COL = "__period"  # производный номер периода, если время задано датами
@@ -59,13 +81,17 @@ class TaskSpec:
     time_col: str | None = None
     notes: str = ""
     source: str = "heuristic"
+    positive_class: Any = None  # бинарная задача: класс, вероятность которого пишется в ответ / по которому F1
+    proba_columns: dict[str, Any] = field(default_factory=dict)  # формат «колонка на класс»: колонка sample → класс
 
     def is_classification(self) -> bool:
         return self.task_type in (BINARY, MULTICLASS)
 
     def describe(self) -> str:
         return (f"type={self.task_type} target={self.target_col} id={self.id_col} metric={self.metric}({self.direction}) "
-                f"classes={len(self.classes) if self.classes else '-'} time_col={self.time_col} source={self.source}")
+                f"classes={len(self.classes) if self.classes else '-'} time_col={self.time_col} source={self.source}"
+                f"{' positive=' + str(self.positive_class) if self.positive_class is not None else ''}"
+                f"{' proba_columns=' + str(len(self.proba_columns)) if self.proba_columns else ''}")
 
 
 # ---------------------------------------------------------------- поиск файлов
@@ -200,9 +226,9 @@ def _infer_type_from_target(y: pd.Series, dtype_hint: str | None, type_hint: str
         return MULTICLASS
     if dtype_hint and dtype_hint.startswith(("cat", "str", "obj", "bin", "label", "class")):
         return BINARY if nun == 2 else MULTICLASS
-    if metric in ("macro_f1", "weighted_f1", "f1", "accuracy", "roc_auc", "pr_auc", "logloss"):
-        return BINARY if nun == 2 else MULTICLASS
-    if metric in ("rmse", "mae", "mse", "rmsle", "mape", "r2"):
+    if metric in CLS_METRICS and np.allclose(y.values, np.round(y.values)) and nun <= 1000:
+        return BINARY if nun == 2 else MULTICLASS  # дробный таргет при метрике классификации → ниже, как регрессия
+    if metric in REG_METRICS:
         return REGRESSION
     if type_hint == REGRESSION:
         return REGRESSION
@@ -265,6 +291,96 @@ def _choose_target(train: pd.DataFrame, test: pd.DataFrame, dict_df: pd.DataFram
     return None
 
 
+def _norm_label(v: Any) -> str:
+    s = str(v).strip().lower()
+    try:
+        f = float(s)
+        if np.isfinite(f) and f == int(f):
+            return str(int(f))
+    except ValueError:
+        pass
+    return s
+
+
+def _choose_positive_class(classes: list[Any], y: pd.Series, task_text: str, llm_ans: dict[str, Any] | None,
+                           sub_target: str) -> tuple[Any, str]:
+    """Какой из двух классов «положительный» (его вероятность пишется в ответ, по нему считается F1).
+    Порядок: ответ LLM по условию → явное упоминание в тексте → известные пары да/нет → имя колонки ответа →
+    большее число → более редкий класс. Ошибка здесь превращает ROC-AUC в 1−AUC."""
+    a, b = classes
+    na, nb = _norm_label(a), _norm_label(b)
+    if llm_ans and llm_ans.get("positive_class") is not None:
+        p = _norm_label(llm_ans["positive_class"])
+        if p == na:
+            return a, "llm"
+        if p == nb:
+            return b, "llm"
+    low = task_text.lower()
+    for pat in (r"(?:положительн\w*\s+класс\w*|positive\s+class)[^\n]{0,30}?[`'\"«]([^`'\"»\n]{1,40})[`'\"»]",
+                r"(?:вероятност\w+\s+(?:класса|того,? что)|probability\s+(?:of|that))[^\n]{0,30}?[`'\"«]([^`'\"»\n]{1,40})[`'\"»]"):
+        m = re.search(pat, low)
+        if m:
+            p = _norm_label(m.group(1))
+            if p == na:
+                return a, "text"
+            if p == nb:
+                return b, "text"
+    pos_a = na in POSITIVE_TOKENS or na.startswith(("yes", "да", "true", "fraud", "churn"))
+    pos_b = nb in POSITIVE_TOKENS or nb.startswith(("yes", "да", "true", "fraud", "churn"))
+    neg_a = na in NEGATIVE_TOKENS or na.startswith(("no", "нет", "false", "legit", "non", "not"))
+    neg_b = nb in NEGATIVE_TOKENS or nb.startswith(("no", "нет", "false", "legit", "non", "not"))
+    if pos_a and not pos_b:
+        return a, "pair"
+    if pos_b and not pos_a:
+        return b, "pair"
+    if neg_a and not neg_b:
+        return b, "pair"
+    if neg_b and not neg_a:
+        return a, "pair"
+    st = _norm_label(sub_target)
+    if st == na:
+        return a, "sample column"
+    if st == nb:
+        return b, "sample column"
+    try:
+        fa, fb = float(na), float(nb)
+        return (a, "larger number") if fa > fb else (b, "larger number")
+    except ValueError:
+        pass
+    vc = y.value_counts()
+    rare = vc.idxmin()
+    return (a, "rarer class") if str(rare) == str(a) else (b, "rarer class")
+
+
+def _match_proba_columns(sample: pd.DataFrame, id_col: str | None, classes: list[Any],
+                         train_cols: list[str] | None = None) -> dict[str, Any]:
+    """sample_submission с колонкой на каждый класс (вероятности): колонка → класс. Пусто, если формат другой."""
+    cols = [c for c in sample.columns if c != id_col]
+    if len(cols) < 2 or len(cols) != len(classes):
+        return {}
+    if train_cols and any(c in train_cols for c in cols):
+        return {}  # колонки ответа — это колонки train (несколько таргетов), а не классы
+    norm = {_norm_label(c): c for c in classes}
+    mapping: dict[str, Any] = {}
+    for col in cols:
+        nc = _norm_label(col)
+        hit = norm.get(nc)
+        if hit is None:
+            cands = [cl for ncl, cl in norm.items() if ncl and nc.endswith(ncl)]
+            if cands:
+                hit = max(cands, key=lambda c: len(_norm_label(c)))
+        if hit is None:
+            break
+        mapping[col] = hit
+    if len(mapping) == len(cols) and len({str(v) for v in mapping.values()}) == len(cols):
+        return mapping
+    # имена не совпали, но число колонок равно числу классов — по порядку (как делают организаторы шаблонов)
+    if all(pd.api.types.is_numeric_dtype(sample[c]) for c in cols):
+        LOG.warning("колонки sample_submission %s не совпали с классами %s — сопоставляю по порядку", cols, classes)
+        return {col: cl for col, cl in zip(cols, classes)}
+    return {}
+
+
 def _llm_refine(spec: dict[str, Any], task_text: str, train_cols: list[str], test_cols: list[str],
                 dict_df: pd.DataFrame | None, target_preview: str) -> dict[str, Any] | None:
     dict_txt = ""
@@ -272,8 +388,11 @@ def _llm_refine(spec: dict[str, Any], task_text: str, train_cols: list[str], tes
         dict_txt = dict_df.head(80).to_csv(index=False)[:4000]
     system = ("Ты опытный ML-инженер. По описанию задачи и структуре данных определи параметры ML-задачи. "
               "Верни JSON с ключами: task_type (regression|binary|multiclass), target (имя колонки), "
-              "id (имя колонки), metric (rmse|mae|rmsle|mse|r2|macro_f1|weighted_f1|f1|accuracy|roc_auc|pr_auc|logloss), "
-              "direction (min|max), notes (кратко, что важно учесть: дисбаланс, преобразование таргета, группы для валидации).")
+              "id (имя колонки), metric (rmse|mae|rmsle|mse|r2|mape|smape|wape|medae|macro_f1|weighted_f1|micro_f1|f1|"
+              "accuracy|balanced_accuracy|roc_auc|pr_auc|logloss|mcc|qwk|precision_macro|recall_macro), "
+              "direction (min|max), positive_class (для бинарной задачи — метка положительного класса, по которому "
+              "считают F1/precision/recall или вероятность которого нужно предсказать, если это следует из условия; иначе null), "
+              "notes (кратко, что важно учесть: дисбаланс, преобразование таргета, группы для валидации).")
     user = (f"ОПИСАНИЕ ЗАДАЧИ (task.md):\n{task_text[:6000]}\n\n"
             f"КОЛОНКИ train: {train_cols}\nКОЛОНКИ test: {test_cols}\n"
             f"СЛОВАРЬ ДАННЫХ:\n{dict_txt}\n\nТАРГЕТ (превью): {target_preview}\n\n"
@@ -296,12 +415,12 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
     type_hint = _detect_type_hint(task_text)
 
     def reconcile(task_type: str, metric: str, direction: str) -> tuple[str, str]:
-        cls_metrics = ("macro_f1", "weighted_f1", "f1", "accuracy", "roc_auc", "pr_auc", "logloss")
-        reg_metrics = ("rmse", "mae", "mse", "rmsle", "mape", "r2")
-        if task_type == REGRESSION and metric in cls_metrics:
+        if task_type == REGRESSION and metric in CLS_METRICS:
             return "rmse", "min"
-        if task_type != REGRESSION and metric in reg_metrics:
+        if task_type != REGRESSION and metric in REG_METRICS:
             return ("macro_f1", "max") if task_type == MULTICLASS else ("roc_auc", "max")
+        if task_type == MULTICLASS and metric == "f1":
+            return "macro_f1", "max"
         return metric, direction
     dtype_hint = None
     if dict_df is not None and "dtype" in dict_df.columns:
@@ -351,8 +470,26 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
             LOG.warning("ответ LLM по спецификации отклонён: %s", e)
 
     classes = []
+    positive = None
+    proba_columns: dict[str, Any] = {}
     if task_type in (BINARY, MULTICLASS):
         classes = sorted(train[target_col].dropna().unique().tolist(), key=lambda v: str(v))
+        sub_target_hint = sample.columns[1] if (sample is not None and len(sample.columns) >= 2) else target_col
+        if task_type == BINARY and len(classes) == 2:
+            try:
+                positive, how = _choose_positive_class(classes, train[target_col], task_text, ans, str(sub_target_hint))
+                LOG.info("положительный класс бинарной задачи: %r (%s)", positive, how)
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("положительный класс не определён: %s", e)
+        if sample is not None and len(sample.columns) >= 3:
+            try:
+                proba_columns = _match_proba_columns(sample, id_col, classes, list(train.columns))
+                if proba_columns:
+                    LOG.info("формат ответа «вероятность на класс»: %s", proba_columns)
+                    if not metric_hit:
+                        metric, direction = "logloss", "min"  # вероятности по классам без явной метрики → logloss
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("разбор колонок sample_submission не удался: %s", e)
     cat_hint = []
     if dict_df is not None and "dtype" in dict_df.columns:
         cat_hint = dict_df.loc[dict_df["dtype"].str.contains("cat|str|object|text", na=False), "feature"].tolist()
@@ -378,7 +515,8 @@ def build_spec(task_md: Path, train: pd.DataFrame, test: pd.DataFrame, files: di
     spec_obj = TaskSpec(task_dir=task_md.parent.resolve(), train_path=files["train"], test_path=files["test"],
                         sample_path=files["sample"], dict_path=files["dict"], id_col=id_col, target_col=target_col,
                         task_type=task_type, metric=metric, direction=direction, sub_target_col=sub_target,
-                        classes=classes, cat_cols_hint=cat_hint, notes=notes, source=source, time_col=time_col)
+                        classes=classes, cat_cols_hint=cat_hint, notes=notes, source=source, time_col=time_col,
+                        positive_class=positive, proba_columns=proba_columns)
     LOG.info("спецификация: %s", spec_obj.describe())
     if notes:
         LOG.info("заметки LLM: %s", notes)

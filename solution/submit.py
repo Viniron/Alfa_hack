@@ -10,6 +10,33 @@ from common import LOG
 from task_parser import BINARY, REGRESSION, TaskSpec
 
 
+def _write_proba_columns(spec: TaskSpec, test: pd.DataFrame, proba: np.ndarray, sample: pd.DataFrame | None,
+                         classes: list | None, tag: str) -> Path:
+    """Формат «колонка на класс»: в каждую колонку sample_submission пишется вероятность её класса."""
+    out_path = spec.task_dir / "submission.csv"
+    n = len(test)
+    if len(proba) != n:
+        raise ValueError(f"размер предсказаний {len(proba)} != {n}")
+    proba = np.clip(np.where(np.isfinite(proba), proba, 0.0), 0.0, 1.0)
+    s = proba.sum(axis=1, keepdims=True)
+    proba = np.where(s > 0, proba / np.where(s > 0, s, 1.0), 1.0 / proba.shape[1])
+    idx = {str(c): j for j, c in enumerate(classes or [])}
+    id_col = spec.id_col
+    sub_cols = list(sample.columns) if sample is not None else [id_col or "id"] + list(spec.proba_columns)
+    ids = test[id_col].values if (id_col and id_col in test.columns) else (sample[sub_cols[0]].values if sample is not None and len(sample) == n else np.arange(n))
+    out = {sub_cols[0]: ids}
+    for col in sub_cols[1:]:
+        cl = spec.proba_columns.get(col)
+        j = idx.get(str(cl))
+        out[col] = proba[:, j] if j is not None else np.full(n, 1.0 / proba.shape[1])
+    sub = pd.DataFrame(out)
+    tmp = out_path.with_suffix(".tmp")
+    sub.to_csv(tmp, index=False, encoding="utf-8")
+    tmp.replace(out_path)
+    LOG.info("submission.csv записан (%s): %d строк, вероятности по классам %s", tag, n, list(sub.columns))
+    return out_path
+
+
 def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sample: pd.DataFrame | None,
                      classes: list | None, class_weights: np.ndarray | None = None, tag: str = "",
                      clip_range: tuple[float, float] | None = None) -> Path:
@@ -17,6 +44,8 @@ def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sampl
     clip_range — диапазон таргета train: регрессионные предсказания обрезаются до него (защита от выбросов/отрицательных)."""
     out_path = spec.task_dir / "submission.csv"
     n = len(test)
+    if spec.proba_columns and spec.task_type != REGRESSION and np.asarray(pred).ndim == 2:
+        return _write_proba_columns(spec, test, np.asarray(pred, dtype=float), sample, classes, tag)
     if spec.task_type == REGRESSION:
         values = np.asarray(pred, dtype=float).ravel()
         if len(values) != n:

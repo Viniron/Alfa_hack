@@ -78,6 +78,18 @@ def class_sample_weight(y: np.ndarray, mode: str | None, n_classes: int) -> np.n
 
 
 # ------------------------------------------------------------------ модели
+L1_METRICS = ("mae", "medae", "wape", "smape")
+
+
+def default_objective(spec: TaskSpec, lib: str) -> str:
+    """Функция потерь под метрику: MAE-подобные → L1, MAPE → MAPE (у XGBoost — L1), иначе квадратичная."""
+    if spec.metric in L1_METRICS:
+        return {"lgb": "regression_l1", "xgb": "reg:absoluteerror", "cb": "MAE"}[lib]
+    if spec.metric == "mape":
+        return {"lgb": "mape", "xgb": "reg:absoluteerror", "cb": "MAPE"}[lib]
+    return {"lgb": "regression", "xgb": "reg:squarederror", "cb": "RMSE"}[lib]
+
+
 def _lgb_params(spec: TaskSpec, params: dict[str, Any], n_jobs: int, seed: int, n_classes: int) -> dict[str, Any]:
     p = dict(n_estimators=params.get("n_estimators", 3000), learning_rate=params.get("learning_rate", 0.05),
              num_leaves=params.get("num_leaves", 63), min_child_samples=params.get("min_child_samples", 20),
@@ -88,7 +100,9 @@ def _lgb_params(spec: TaskSpec, params: dict[str, Any], n_jobs: int, seed: int, 
     if "min_split_gain" in params:
         p["min_split_gain"] = params["min_split_gain"]
     if spec.task_type == REGRESSION:
-        p["objective"] = params.get("objective", "regression")
+        p["objective"] = params.get("objective") or default_objective(spec, "lgb")
+        if p["objective"] == "huber" and params.get("huber_delta"):
+            p["alpha"] = float(params["huber_delta"])
     elif n_classes == 2:
         p["objective"] = "binary"
     else:
@@ -142,7 +156,10 @@ def _fit_cb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dead
     if params.get("bootstrap_type"):
         p["bootstrap_type"] = params["bootstrap_type"]
     if spec.task_type == REGRESSION:
-        p["loss_function"] = params.get("loss_function", "RMSE")
+        loss = params.get("loss_function") or default_objective(spec, "cb")
+        if loss == "Huber":
+            loss = f"Huber:delta={float(params.get('huber_delta', 1.0)):.6g}"
+        p["loss_function"] = loss
         model = CatBoostRegressor(**p)
     else:
         p["loss_function"] = "Logloss" if n_classes == 2 else "MultiClass"
@@ -198,7 +215,9 @@ def _fit_xgb(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, dea
              tree_method="hist", enable_categorical=True, max_cat_to_onehot=4, n_jobs=n_jobs, random_state=seed,
              early_stopping_rounds=None if params.get("no_es") else params.get("early_stopping", 100), verbosity=0)
     if spec.task_type == REGRESSION:
-        p["objective"] = "reg:squarederror"
+        p["objective"] = params.get("objective") or default_objective(spec, "xgb")
+        if p["objective"] == "reg:pseudohubererror" and params.get("huber_delta"):
+            p["huber_slope"] = float(params["huber_delta"])
         model = xgb.XGBRegressor(**p)
     elif n_classes == 2:
         p["objective"] = "binary:logistic"
@@ -265,7 +284,60 @@ def _fit_sklearn(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes,
     return w, None
 
 
-FITTERS = {"lgb": _fit_lgb, "cb": _fit_cb, "xgb": _fit_xgb, "linear": _fit_sklearn}
+def _fit_et(spec, Xtr, ytr, Xva, yva, wtr, params, n_jobs, seed, n_classes, deadline):
+    """ExtraTrees (случайные пороги): модель другого типа для разнообразия бленда. Пропуски → медиана train-части,
+    категории → коды. Деревья растут пачками, пока укладываемся в лимит времени."""
+    from sklearn.ensemble import ExtraTreesClassifier, ExtraTreesRegressor
+
+    num_cols = [c for c in Xtr.columns if not isinstance(Xtr[c].dtype, pd.CategoricalDtype)]
+    cat_cols = [c for c in Xtr.columns if isinstance(Xtr[c].dtype, pd.CategoricalDtype)]
+    med = Xtr[num_cols].astype("float32").replace([np.inf, -np.inf], np.nan).median() if num_cols else None
+
+    def prep(X: pd.DataFrame) -> np.ndarray:
+        parts = []
+        if num_cols:
+            parts.append(X[num_cols].astype("float32").replace([np.inf, -np.inf], np.nan).fillna(med).fillna(0.0).values)
+        for c in cat_cols:
+            parts.append(X[c].cat.codes.astype("float32").values[:, None])
+        return np.hstack(parts) if parts else np.zeros((len(X), 1), dtype="float32")
+
+    total = int(params.get("n_estimators", 300))
+    is_reg = spec.task_type == REGRESSION
+    kw = dict(max_features=params.get("max_features", 1.0 if is_reg else "sqrt"),
+              min_samples_leaf=params.get("min_samples_leaf", 2),
+              max_leaf_nodes=params.get("max_leaf_nodes", 20000 if n_classes <= 5 else 8000),
+              n_jobs=n_jobs, random_state=seed, warm_start=True, n_estimators=0)
+    model = ExtraTreesRegressor(**kw) if is_reg else ExtraTreesClassifier(**kw)
+    Mtr = prep(Xtr)
+    step = max(8, n_jobs)
+    done = 0
+    t0 = time.time()
+    while done < total:
+        nxt = min(total, done + step)
+        model.set_params(n_estimators=nxt)
+        model.fit(Mtr, ytr, sample_weight=wtr)
+        done = nxt
+        per_tree = (time.time() - t0) / max(1, done)
+        if time.time() + per_tree * step > deadline:
+            break
+    model._best_iter = done
+    cols = list(num_cols) + list(cat_cols)
+    imp = pd.Series(model.feature_importances_, index=cols) if len(cols) == len(model.feature_importances_) else None
+
+    class Wrapper:
+        _best_iter = done
+        classes_ = getattr(model, "classes_", None)
+
+        def predict(self, X):
+            return model.predict(prep(X))
+
+        def predict_proba(self, X):
+            return model.predict_proba(prep(X))
+
+    return Wrapper(), imp
+
+
+FITTERS = {"lgb": _fit_lgb, "cb": _fit_cb, "xgb": _fit_xgb, "linear": _fit_sklearn, "et": _fit_et}
 
 
 def _predict(model, X: pd.DataFrame, spec: TaskSpec, n_classes: int, model_name: str) -> np.ndarray:
@@ -338,6 +410,11 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
     y_fit = tf.forward(y.astype(float)) if tf else y
     if off_tr is not None:
         y_fit = y.astype(float) - off_tr
+    params = dict(params)
+    if spec.task_type == REGRESSION and "huber_delta" not in params and (
+            params.get("objective") in ("huber", "reg:pseudohubererror") or params.get("loss_function") == "Huber"):
+        # порог Huber в шкале обучения (после преобразования таргета): ~0.8 σ — хвосты гасятся, центр как у L2
+        params["huber_delta"] = float(max(1e-6, 0.8 * np.nanstd(np.asarray(y_fit, dtype=float))))
     weights = class_sample_weight(y, class_weight, n_classes) if spec.task_type != REGRESSION else None
     if row_weight is not None:
         rw = np.asarray(row_weight, dtype=float)
@@ -375,7 +452,7 @@ def run_cv(name: str, model_name: str, params: dict[str, Any], X: pd.DataFrame, 
             best_iters.append(int(bi))
         LOG.info("  %s fold %d/%d: %s=%.5f (%.0fs) %s", name, i + 1, n_folds, spec.metric, fs, time.time() - now, mem_info())
         del model
-    if refit_full and best_iters and model_name in ("lgb", "xgb", "cb"):
+    if refit_full and best_iters and model_name in ("lgb", "xgb", "cb", "et"):
         now = time.time()
         per_fold = (now - t_start) / max(1, n_folds)
         refit_deadline = min(deadline_total + 0.5 * time_limit, now + per_fold * 2.5 + 60)

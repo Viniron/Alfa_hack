@@ -27,8 +27,26 @@ def time_folds(periods: np.ndarray, max_val_periods: int = 3) -> list[tuple[np.n
     return folds
 
 
+def duplicate_groups(X: pd.DataFrame, min_share: float = 0.05) -> np.ndarray | None:
+    """Группы точных повторов строк признаков (хэш строки). Если повторов меньше min_share — None.
+    Нужны для CV: одинаковые строки с разными метками (UNSW-NB15: 38% повторов, 1458 групп с разными метками)
+    при случайном разбиении попадают и в train, и в валидацию — CV завышается, а тюнинг и множители классов
+    подгоняются под запоминание. В тесте таких совпадений с train обычно в разы меньше."""
+    try:
+        h = pd.util.hash_pandas_object(X, index=False).values
+    except Exception:  # noqa: BLE001
+        h = pd.util.hash_pandas_object(X.astype(str), index=False).values
+    codes, inv = np.unique(h, return_inverse=True)
+    share = 1.0 - len(codes) / max(1, len(h))
+    LOG.info("дубликаты строк признаков: %.1f%% (%d уникальных из %d)", 100 * share, len(codes), len(h))
+    if share < min_share:
+        return None
+    return inv.astype(np.int64)
+
+
 def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42,
-               periods: np.ndarray | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
+               periods: np.ndarray | None = None, groups: np.ndarray | None = None) -> list[tuple[np.ndarray, np.ndarray]]:
+    """groups — группы дубликатов (duplicate_groups): одинаковые строки держатся в одном фолде."""
     n = len(y)
     if periods is not None:
         k = 2 if len(np.unique(periods)) < 8 else 3
@@ -46,18 +64,43 @@ def make_folds(spec: TaskSpec, y: np.ndarray, n_splits: int = 5, seed: int = 42,
         if min_count < n_splits:
             n_splits = max(2, min_count) if min_count >= 2 else 2
             LOG.warning("редкий класс (%d объектов) — число фолдов снижено до %d", min_count, n_splits)
-        skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
-        try:
-            folds = list(skf.split(np.zeros(n), y))
+        cnt = pd.Series(y).map(counts).values
+        rare = np.flatnonzero(cnt < 2)
+        folds = None
+        if groups is not None:
+            try:
+                from sklearn.model_selection import StratifiedGroupKFold
+
+                sgk = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+                folds = list(sgk.split(np.zeros(n), y, groups))
+                LOG.info("валидация по группам дубликатов (StratifiedGroupKFold, %d фолдов)", n_splits)
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("StratifiedGroupKFold не удался (%s) — StratifiedKFold", e)
+                folds = None
+        if folds is None:
+            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+            try:
+                folds = list(skf.split(np.zeros(n), y))
+            except ValueError as e:
+                LOG.warning("StratifiedKFold не удался (%s) — KFold", e)
+        if folds is not None:
             # классы из 1 объекта: добавляем их в train каждого фолда, иначе бустинги падают на unseen labels
-            cnt = pd.Series(y).map(counts).values
-            rare = np.flatnonzero(cnt < 2)
             if len(rare):
                 LOG.warning("классы из одного объекта (%d) добавлены в train всех фолдов", len(rare))
                 folds = [(np.union1d(tr, rare), va) for tr, va in folds]
             return folds
-        except ValueError as e:
-            LOG.warning("StratifiedKFold не удался (%s) — KFold", e)
+    if groups is not None:
+        try:
+            from sklearn.model_selection import GroupKFold
+
+            # GroupKFold детерминирован по размеру групп; перемешиваем номера групп, чтобы разбиение было случайным
+            rs = np.random.RandomState(seed)
+            perm = rs.permutation(int(groups.max()) + 1)
+            folds = list(GroupKFold(n_splits=n_splits).split(np.zeros(n), groups=perm[groups]))
+            LOG.info("валидация по группам дубликатов (GroupKFold, %d фолдов)", n_splits)
+            return folds
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("GroupKFold не удался (%s) — KFold", e)
     kf = KFold(n_splits=n_splits, shuffle=True, random_state=seed)
     return list(kf.split(np.zeros(n)))
 
@@ -85,6 +128,14 @@ def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray, sample_weight: n
         if m == "mape":
             denom = np.where(np.abs(y_true) < 1e-9, 1e-9, np.abs(y_true))
             return wmean(np.abs(y_true - pred) / denom)
+        if m == "smape":
+            denom = np.abs(y_true) + np.abs(pred)
+            return wmean(np.where(denom < 1e-12, 0.0, 2.0 * np.abs(y_true - pred) / np.where(denom < 1e-12, 1.0, denom)))
+        if m == "wape":
+            ww = np.ones_like(y_true) if w is None else w
+            return float((ww * np.abs(y_true - pred)).sum() / max(1e-12, (ww * np.abs(y_true)).sum()))
+        if m == "medae":
+            return float(np.median(np.abs(y_true - pred)))
         if m == "r2":
             return float(skm.r2_score(y_true, pred, sample_weight=w))
         return float(np.sqrt(wmean((y_true - pred) ** 2)))
@@ -107,6 +158,18 @@ def score(spec: TaskSpec, y_true: np.ndarray, pred: np.ndarray, sample_weight: n
         return float(skm.f1_score(y_true, labels, average="macro", sample_weight=w))
     if m == "accuracy":
         return float(skm.accuracy_score(y_true, labels, sample_weight=w))
+    if m == "balanced_accuracy":
+        return float(skm.balanced_accuracy_score(y_true, labels, sample_weight=w))
+    if m == "micro_f1":
+        return float(skm.f1_score(y_true, labels, average="micro", sample_weight=w))
+    if m == "precision_macro":
+        return float(skm.precision_score(y_true, labels, average="macro", sample_weight=w, zero_division=0))
+    if m == "recall_macro":
+        return float(skm.recall_score(y_true, labels, average="macro", sample_weight=w, zero_division=0))
+    if m == "mcc":
+        return float(skm.matthews_corrcoef(y_true, labels, sample_weight=w))
+    if m == "qwk":
+        return float(skm.cohen_kappa_score(y_true, labels, weights="quadratic", sample_weight=w))
     if m == "roc_auc":
         if proba is None:
             return float(skm.roc_auc_score(y_true, labels, sample_weight=w))
@@ -257,3 +320,48 @@ def tune_class_weights(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, n_
             break
     LOG.info("подбор весов классов: %.5f -> %.5f, w=%s", base, best, np.round(w, 2).tolist())
     return w, best
+
+
+def tune_class_weights_cv(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, fold_id: np.ndarray,
+                          sample_weight: np.ndarray | None = None, clip: tuple[float, float] | None = (1 / 3, 3.0),
+                          time_limit: float = 240.0) -> tuple[np.ndarray | None, float, float]:
+    """Множители классов с перекрёстной проверкой: подбор на одной половине OOF (по фолдам), проверка на другой,
+    и наоборот. Возвращает (веса для применения или None, метрика с весами на всём OOF, перекрёстный выигрыш).
+    Полные множители применяются, если выигрыш подтверждён на чужой половине; иначе пробуется «половинная»
+    версия sqrt(w) (ближе к 1); если и она не подтверждается — множители не применяются (винерс-курс подбора
+    по 10 классам × сетка легко даёт +0.01 на OOF, которых нет на тесте)."""
+    import time
+
+    t0 = time.time()
+    uniq = np.unique(fold_id)
+    if len(uniq) < 2:
+        w, s = tune_class_weights(spec, y_true, proba, sample_weight=sample_weight, clip=clip, time_limit=time_limit)
+        return w, s, 0.0
+    half_a = np.isin(fold_id, uniq[::2])
+    halves = [(half_a, ~half_a), (~half_a, half_a)]
+    sign = 1.0 if spec.direction == "max" else -1.0
+    gains = {"full": [], "sqrt": []}
+    per_half = max(30.0, time_limit / 4)
+    for fit_m, eval_m in halves:
+        sw_fit = None if sample_weight is None else sample_weight[fit_m]
+        sw_ev = None if sample_weight is None else sample_weight[eval_m]
+        w_fit, _ = tune_class_weights(spec, y_true[fit_m], proba[fit_m], sample_weight=sw_fit, clip=clip, time_limit=per_half)
+        base = score(spec, y_true[eval_m], labels_from_proba(proba[eval_m]), sw_ev)
+        for kind, ww in (("full", w_fit), ("sqrt", np.sqrt(w_fit))):
+            s = score(spec, y_true[eval_m], labels_from_proba(proba[eval_m], ww), sw_ev)
+            gains[kind].append(sign * (s - base))
+    w_all, s_all = tune_class_weights(spec, y_true, proba, sample_weight=sample_weight, clip=clip,
+                                      time_limit=max(30.0, time_limit - (time.time() - t0)))
+    g_full, g_sqrt = float(np.mean(gains["full"])), float(np.mean(gains["sqrt"]))
+    LOG.info("перекрёстная проверка множителей классов: выигрыш полных %+.5f, половинных %+.5f (по половинам %s / %s)",
+             g_full, g_sqrt, [round(g, 4) for g in gains["full"]], [round(g, 4) for g in gains["sqrt"]])
+    base_all = score(spec, y_true, labels_from_proba(proba), sample_weight)
+    if g_full > 0 and min(gains["full"]) > -0.5 * g_full:
+        return w_all, s_all, g_full
+    if g_sqrt > 0 and min(gains["sqrt"]) > -0.5 * g_sqrt:
+        w_half = np.sqrt(w_all)
+        s_half = score(spec, y_true, labels_from_proba(proba, w_half), sample_weight)
+        LOG.info("полные множители не подтвердились — применяю половинные: %.5f -> %.5f", base_all, s_half)
+        return w_half, s_half, g_sqrt
+    LOG.info("множители классов не подтвердились перекрёстной проверкой — не применяются")
+    return None, base_all, max(g_full, g_sqrt)

@@ -16,6 +16,27 @@ import pandas as pd
 from common import LOG
 
 NA_TOKEN = "__NA__"
+RARE_TOKEN = "__RARE__"
+MAX_CAT_LEVELS = 1000  # категории с большим числом уровней: редкие уровни объединяются (защита от переобучения/памяти)
+TEXT_SVD_DIM = 32  # тем TF-IDF → SVD на текстовую колонку (20 Newsgroups в чужом зоопарке: macro F1 0.33 → 0.86)
+
+
+def _looks_like_row_id(name: str, s: pd.Series, t: pd.Series) -> bool:
+    """Целая колонка, уникальная в каждой строке train (и test): номер строки/ключ, а не признак."""
+    try:
+        if not pd.api.types.is_integer_dtype(s) and not (pd.api.types.is_float_dtype(s) and np.allclose(s.dropna(), np.round(s.dropna()))):
+            return False
+        n = int(s.notna().sum())
+        if n < 100 or s.nunique(dropna=True) != n:
+            return False
+        if t.notna().sum() >= 20 and t.nunique(dropna=True) < 0.9 * t.notna().sum():
+            return False
+        if re.search(r"(^|_)(id|idx|index|key|row|rownum|number|num|№)($|_)", str(name), flags=re.I):
+            return True
+        v = s.dropna().astype(float)
+        return bool(v.max() - v.min() + 1 <= 1.05 * n)  # значения идут подряд — порядковый номер
+    except Exception:  # noqa: BLE001
+        return False
 
 
 @dataclass
@@ -71,6 +92,9 @@ def detect_types(train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[str
             ct.numeric.append(c)
             continue
         if pd.api.types.is_numeric_dtype(s):
+            if _looks_like_row_id(c, s, test[c]):
+                ct.dropped[c] = "id-like"
+                continue
             ct.numeric.append(c)
             continue
         dt = _try_datetime(s)
@@ -81,7 +105,7 @@ def detect_types(train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[str
         ss = s.dropna().astype(str)
         avg_len = ss.str.len().mean() if len(ss) else 0
         avg_words = ss.str.split().str.len().mean() if len(ss) else 0
-        if nun > 0.5 * n and avg_words > 3 and avg_len > 25:
+        if avg_words >= 3 and avg_len >= 20 and (nun > 0.3 * n or nun > 200):
             ct.text.append(c)
         elif nun > 0.9 * n and avg_len > 8:
             ct.dropped[c] = "high-cardinality id-like"
@@ -133,13 +157,35 @@ class FeatureBuilder:
                 except Exception:  # noqa: BLE001
                     pass
         self.cat_levels: dict[str, list[str]] = {}
+        self.capped: dict[str, set[str]] = {}
         for c in self.types.categorical:
             vals = pd.concat([train[c], test[c]])
             vals = vals.where(vals.notna(), NA_TOKEN).astype(str).str.strip()
             levels = vals.value_counts().index.tolist()
+            if len(levels) > MAX_CAT_LEVELS:
+                levels = levels[:MAX_CAT_LEVELS] + [RARE_TOKEN]
+                self.capped[c] = set(levels)
             self.cat_levels[c] = levels
         self.cat_counts: dict[str, pd.Series] = {}
         self.n_train = len(train)
+        # текст: TF-IDF (слова и биграммы) → SVD, обучение на train+test без таргета
+        self.text_svd: dict[str, tuple[Any, Any]] = {}
+        for c in self.types.text:
+            try:
+                from sklearn.decomposition import TruncatedSVD
+                from sklearn.feature_extraction.text import TfidfVectorizer
+
+                docs = pd.concat([train[c], test[c]]).fillna("").astype(str)
+                fit_docs = docs if len(docs) <= 300_000 else docs.sample(300_000, random_state=0)
+                vec = TfidfVectorizer(max_features=50_000, min_df=2, ngram_range=(1, 2), sublinear_tf=True, dtype=np.float32)
+                M = vec.fit_transform(fit_docs)
+                k = int(min(TEXT_SVD_DIM, M.shape[1] - 1))
+                if k >= 2:
+                    svd = TruncatedSVD(n_components=k, random_state=0).fit(M)
+                    self.text_svd[c] = (vec, svd)
+                    LOG.info("текст %s: словарь %d, SVD %d компонент", c, M.shape[1], k)
+            except Exception as e:  # noqa: BLE001
+                LOG.warning("TF-IDF/SVD для %s не удался: %s", c, e)
         LOG.info("типы: numeric=%d categorical=%d datetime=%d text=%d dropped=%d %s",
                  len(self.types.numeric), len(self.types.categorical), len(self.types.datetime),
                  len(self.types.text), len(self.types.dropped), list(self.types.dropped.items())[:5])
@@ -153,6 +199,8 @@ class FeatureBuilder:
     # ------------------------------------------------------------ базовые матрицы
     def _cat_series(self, s: pd.Series, c: str) -> pd.Series:
         v = s.where(s.notna(), NA_TOKEN).astype(str).str.strip()
+        if c in self.capped:
+            v = v.where(v.isin(self.capped[c]), RARE_TOKEN)
         return pd.Series(pd.Categorical(v, categories=self.cat_levels[c]), index=s.index)
 
     def build(self, df: pd.DataFrame, level: str = "base") -> pd.DataFrame:
@@ -173,6 +221,8 @@ class FeatureBuilder:
                 out[f"{c}__day"] = dt.dt.day.astype("float32")
                 out[f"{c}__dow"] = dt.dt.dayofweek.astype("float32")
                 out[f"{c}__ts"] = ((dt - pd.Timestamp("1970-01-01")).dt.total_seconds() / 86400.0).astype("float32")
+                if (dt.dt.hour.fillna(0) != 0).any():
+                    out[f"{c}__hour"] = dt.dt.hour.astype("float32")
             except Exception as e:  # noqa: BLE001
                 LOG.warning("datetime-колонка %s пропущена: %s", c, e)
         for c in self.types.text:
@@ -181,6 +231,14 @@ class FeatureBuilder:
             out[f"{c}__words"] = s.str.split().str.len().astype("float32")
             out[f"{c}__digits"] = s.str.count(r"\d").astype("float32")
             out[f"{c}__upper"] = s.str.count(r"[A-ZА-Я]").astype("float32")
+            if c in self.text_svd:
+                try:
+                    vec, svd = self.text_svd[c]
+                    Z = svd.transform(vec.transform(s)).astype("float32")
+                    for i in range(Z.shape[1]):
+                        out[f"{c}__svd{i}"] = Z[:, i]
+                except Exception as e:  # noqa: BLE001
+                    LOG.warning("SVD-признаки текста %s не построены: %s", c, e)
         X = pd.DataFrame(out, index=df.index)
         if level in ("fe1", "fe2"):
             X = self._add_fe1(X, df)

@@ -33,6 +33,19 @@ def main() -> int:
             fail("дубликаты id")
         if len(sub) == len(sample) and not (sub[id_col].values == sample[id_col].values).all():
             fail("порядок/набор id не совпадает с sample_submission")
+    if len(sample.columns) > 2:
+        # формат «колонка на класс»: все колонки числовые, без NaN/inf, суммы строк ≈ 1
+        for c in sample.columns[1:]:
+            if c not in sub.columns:
+                continue
+            col = pd.to_numeric(sub[c], errors="coerce")
+            if col.isna().any() or not np.isfinite(col.values.astype(float)).all():
+                fail(f"NaN/inf в {c}")
+        try:
+            rs = sub[list(sample.columns[1:])].astype(float).sum(axis=1)
+            print(f"вероятности по классам: сумма строк {rs.min():.3f}..{rs.max():.3f}")
+        except Exception:  # noqa: BLE001
+            pass
     if tgt_col in sub.columns:
         col = sub[tgt_col]
         if col.isna().any():

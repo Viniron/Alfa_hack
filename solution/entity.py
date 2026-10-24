@@ -135,9 +135,11 @@ class EntityEncoder:
     """Ищет ключ сущности и строит признаки истории таргета по ней."""
 
     def __init__(self, train: pd.DataFrame, test: pd.DataFrame, feature_cols: list[str], y: np.ndarray,
-                 task_type: str, time_col: str | None, n_classes: int, max_search_rows: int = 120_000):
+                 task_type: str, time_col: str | None, n_classes: int, max_search_rows: int = 120_000,
+                 groups: np.ndarray | None = None):
         self.train, self.test = train, test
         self.y = np.asarray(y)
+        self.groups = groups  # группы дубликатов строк: внутренние фолды истории держат их вместе
         self.task_type, self.time_col, self.n_classes = task_type, time_col, n_classes
         self.is_reg = task_type == "regression"
         cands = []
@@ -385,8 +387,14 @@ class EntityEncoder:
             tr_idx = np.arange(n)
         # train-часть: внутренние фолды (строка не видит свой таргет)
         parts = []
-        inner = KFold(n_splits=5, shuffle=True, random_state=7)
-        for a, b in inner.split(tr_idx):
+        if self.groups is not None:
+            from sklearn.model_selection import GroupKFold
+
+            perm = np.random.RandomState(7).permutation(int(self.groups.max()) + 1)
+            splits = GroupKFold(n_splits=5).split(tr_idx, groups=perm[self.groups[tr_idx]])
+        else:
+            splits = KFold(n_splits=5, shuffle=True, random_state=7).split(tr_idx)
+        for a, b in splits:
             src, dst = tr_idx[a], tr_idx[b]
             f = self._stats_from(g_tr[src], self.y[src], g_tr[dst], "ent")
             f.index = dst
