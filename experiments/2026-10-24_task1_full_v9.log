@@ -1,0 +1,1699 @@
+22:12:15 [I] старт: task=C:\Users\Vaint\alfa_runs\task1_energy_xt_full\task.md budget=6300s reserve=504s cpu=4/4 python=3.12.10
+22:12:33 [I] LLM режим: off, модель: qwen/qwen3.8-27b
+22:12:33 [I] файлы: {'train': 'regression\\participants\\train.csv', 'test': 'regression\\participants\\test.csv', 'sample': 'regression\\participants\\sample_submission.csv', 'dict': 'regression\\participants\\data_dictionary.csv'}
+22:12:34 [I] train (53308, 64), test (22449, 63), sample (22449, 2)
+22:12:35 [I] временная колонка: Year_Factor (train 1..5, test 6..6)
+22:12:35 [I] спецификация: type=regression target=site_eui id=id metric=rmse(min) classes=- time_col=Year_Factor source=heuristic
+22:12:36 [I] типы: numeric=59 categorical=3 datetime=0 text=0 dropped=0 []
+22:12:36 [I] профиль данных: {"n_train": 53308, "n_test": 22449, "n_features": 62, "n_numeric": 59, "n_categorical": 3, "n_datetime": 0, "n_text": 0, "dropped": {}, "missing_share": 0.04130984395006983, "high_cardinality_cats": {"facility_type": 60}, "target": {"min": 1.001169302, "median": 76.78808258500001, "mean": 83.96157549617598, "max": 993.4282595, "std": 58.71451534143932, "skew": 4.764385252234556, "nonneg": true}}
+22:12:36 [I] валидация вперёд по времени: 2 фолдов, валидационные периоды [5.0, 4.0]
+22:12:36 [I] валидация: исключено 3192 строк с невиданными в обучении категориями (из 18308)
+22:12:36 [I] валидация: исключено 258 строк с невиданными в обучении категориями (из 12946)
+22:12:36 [I] валидация по времени → финальные модели дообучаются на всём train
+22:12:50 [I] ключ сущности: ['floor_area', 'year_built', 'facility_type'] | train-строк с соседями 86.3%, test-строк с известной сущностью 79.3%
+22:12:50 [I] контекстные признаки (значения теста не встречались в train): 20 шт., например ['january_avg_temp_c', 'february_min_temp_c', 'february_avg_temp_c', 'march_avg_temp_c', 'april_avg_temp_c', 'june_avg_temp_c']
+22:12:51 [I] контекстные признаки, нормированные внутри периода: 20 (гипотеза ctx_norm)
+22:12:56 [I] лаги нормированного контекста по сущности: 8 колонок (гипотеза ctx_lag)
+22:12:56 [I] лаги по сущности для признаков: ['july_max_temp_c', 'october_min_temp_c', 'days_above_32C', 'september_min_temp_c', 'march_max_temp_c']
+22:12:56 [I] признаки уровня base: 62 колонок
+22:13:02 [I]   baseline_lgb fold 1/2: rmse=37.05940 (6s) rss=0.3GB avail=2.2GB
+22:13:04 [I]   baseline_lgb fold 2/2: rmse=43.15437 (2s) rss=0.3GB avail=2.3GB
+22:13:08 [I]   baseline_lgb refit на всём train: 267 итераций (4s)
+22:13:08 [I] baseline_lgb: CV rmse=39.95626 (folds [37.0594, 43.1544]) за 12s
+22:13:13 [I]   baseline_lgb~1 fold 1/2: rmse=36.91822 (5s) rss=0.3GB avail=2.3GB
+22:13:16 [I]   baseline_lgb~1 fold 2/2: rmse=45.56661 (2s) rss=0.3GB avail=2.2GB
+22:13:28 [I]   baseline_lgb~1 refit на всём train: 98 итераций (12s)
+22:13:28 [I] baseline_lgb~1: CV rmse=41.09122 (folds [36.9182, 45.5666]) за 20s
+22:13:32 [I]   baseline_lgb~2 fold 1/2: rmse=37.18876 (4s) rss=0.3GB avail=1.7GB
+22:13:35 [I]   baseline_lgb~2 fold 2/2: rmse=44.11004 (3s) rss=0.3GB avail=1.7GB
+22:13:40 [I]   baseline_lgb~2 refit на всём train: 122 итераций (5s)
+22:13:40 [I] baseline_lgb~2: CV rmse=40.49421 (folds [37.1888, 44.11]) за 12s
+22:13:40 [I] baseline_lgb: среднее по 3 сидам -> rmse=39.56744 (сиды: [39.9563, 41.0912, 40.4942])
+22:13:40 [I] >>> ПРИНЯТО baseline_lgb: rmse 39.56744 (было -)
+22:13:40 [I] клиппинг 6 предсказаний в диапазон [1.001, 1043]
+22:13:40 [I] submission.csv записан (baseline_lgb): 22449 строк, колонки ['id', 'site_eui'], mean=84.5
+22:13:40 [I] топ признаков: {'facility_type': 74880542.3, 'energy_star_rating': 69951860.8, 'floor_area': 51111223.6, 'year_built': 44602740.6, 'ELEVATION': 8106050.9, 'days_with_fog': 4405656.9, 'november_max_temp_c': 2537377.9, 'direction_max_wind_speed': 2426590.3, 'january_max_temp_c': 2119300.4, 'january_min_temp_c': 2049392.2}
+22:13:40 [I] план гипотез: ['entity_te', 'entity_lags', 'entity_resid', 'drop_context', 'drop_context_all', 'ctx_norm', 'ctx_norm_keep', 'ctx_lag', 'recency', 'lgb_full', 'drop_time', 'fe1', 'sqrt_target', 'log_target', 'xgboost', 'lgb_tune', 'catboost', 'fe2', 'lgb_big', 'lgb_dart_like', 'seeds']
+22:13:40 [I] === гипотеза entity_te: история таргета по повторяющейся сущности (здание/клиент): среднее, последнее значение, число наблюдений (лимит 404s, rss=0.3GB avail=1.7GB)
+22:13:43 [I]   entity_te fold 1/2: rmse=31.15821 (3s) rss=0.3GB avail=1.7GB
+22:13:49 [I]   entity_te fold 2/2: rmse=31.60744 (6s) rss=0.3GB avail=1.7GB
+22:13:51 [I]   entity_te refit на всём train: 44 итераций (2s)
+22:13:51 [I] entity_te: CV rmse=31.36401 (folds [31.1582, 31.6074]) за 11s
+22:13:54 [I]   entity_te~1 fold 1/2: rmse=31.35930 (3s) rss=0.3GB avail=1.6GB
+22:13:57 [I]   entity_te~1 fold 2/2: rmse=31.70699 (3s) rss=0.3GB avail=1.7GB
+22:13:59 [I]   entity_te~1 refit на всём train: 58 итераций (2s)
+22:13:59 [I] entity_te~1: CV rmse=31.51844 (folds [31.3593, 31.707]) за 8s
+22:14:01 [I]   entity_te~2 fold 1/2: rmse=30.98893 (2s) rss=0.3GB avail=1.8GB
+22:14:03 [I]   entity_te~2 fold 2/2: rmse=31.69033 (2s) rss=0.3GB avail=1.8GB
+22:14:04 [I]   entity_te~2 refit на всём train: 38 итераций (2s)
+22:14:04 [I] entity_te~2: CV rmse=31.31095 (folds [30.9889, 31.6903]) за 6s
+22:14:05 [I] entity_te: среднее по 3 сидам -> rmse=30.98137 (сиды: [31.364, 31.5184, 31.311])
+22:14:05 [I] >>> ПРИНЯТО entity_te: rmse 30.98137 (было 39.56744)
+22:14:05 [I] клиппинг 3 предсказаний в диапазон [1.001, 1043]
+22:14:05 [I] submission.csv записан (entity_te): 22449 строк, колонки ['id', 'site_eui'], mean=83.42
+22:14:05 [I] === гипотеза entity_lags: лаги признаков сущности: значение в прошлом периоде и его изменение (лимит 404s, rss=0.3GB avail=1.9GB)
+22:14:08 [I]   entity_lags fold 1/2: rmse=31.18271 (3s) rss=0.3GB avail=1.9GB
+22:14:10 [I]   entity_lags fold 2/2: rmse=31.50011 (2s) rss=0.3GB avail=1.9GB
+22:14:11 [I]   entity_lags refit на всём train: 47 итераций (2s)
+22:14:11 [I] entity_lags: CV rmse=31.32795 (folds [31.1827, 31.5001]) за 7s
+22:14:14 [I]   entity_lags~1 fold 1/2: rmse=31.40229 (2s) rss=0.3GB avail=1.9GB
+22:14:15 [I]   entity_lags~1 fold 2/2: rmse=31.66501 (2s) rss=0.3GB avail=2.0GB
+22:14:17 [I]   entity_lags~1 refit на всём train: 41 итераций (1s)
+22:14:17 [I] entity_lags~1: CV rmse=31.52245 (folds [31.4023, 31.665]) за 5s
+22:14:20 [I]   entity_lags~2 fold 1/2: rmse=31.81375 (3s) rss=0.3GB avail=2.0GB
+22:14:21 [I]   entity_lags~2 fold 2/2: rmse=31.76073 (1s) rss=0.3GB avail=2.0GB
+22:14:22 [I]   entity_lags~2 refit на всём train: 36 итераций (1s)
+22:14:22 [I] entity_lags~2: CV rmse=31.78957 (folds [31.8138, 31.7607]) за 6s
+22:14:22 [I] entity_lags: среднее по 3 сидам -> rmse=31.14297 (сиды: [31.328, 31.5225, 31.7896])
+22:14:22 [I] отклонено entity_lags: 31.14297 не лучше 30.98137
+22:14:22 [I] === гипотеза entity_resid: регрессия на остаток от истории сущности: таргет минус последнее известное значение у той же сущности (лимит 404s, rss=0.3GB avail=2.0GB)
+22:14:22 [I] остаток по сущности (ent_last): база известна для 59.4% train и 79.3% test строк
+22:14:24 [I]   entity_resid fold 1/2: rmse=32.05684 (2s) rss=0.3GB avail=2.0GB
+22:14:25 [I]   entity_resid fold 2/2: rmse=31.59623 (1s) rss=0.3GB avail=2.0GB
+22:14:26 [I]   entity_resid refit на всём train: 41 итераций (1s)
+22:14:26 [I] entity_resid: CV rmse=31.84747 (folds [32.0568, 31.5962]) за 4s
+22:14:28 [I]   entity_resid~1 fold 1/2: rmse=31.99412 (2s) rss=0.3GB avail=2.0GB
+22:14:29 [I]   entity_resid~1 fold 2/2: rmse=31.81178 (1s) rss=0.3GB avail=2.0GB
+22:14:30 [I]   entity_resid~1 refit на всём train: 40 итераций (1s)
+22:14:30 [I] entity_resid~1: CV rmse=31.91104 (folds [31.9941, 31.8118]) за 4s
+22:14:32 [I]   entity_resid~2 fold 1/2: rmse=32.18550 (2s) rss=0.3GB avail=2.0GB
+22:14:33 [I]   entity_resid~2 fold 2/2: rmse=31.07464 (1s) rss=0.3GB avail=2.0GB
+22:14:34 [I]   entity_resid~2 refit на всём train: 57 итераций (1s)
+22:14:34 [I] entity_resid~2: CV rmse=31.68341 (folds [32.1855, 31.0746]) за 4s
+22:14:34 [I] entity_resid: среднее по 3 сидам -> rmse=31.40736 (сиды: [31.8475, 31.911, 31.6834])
+22:14:34 [I] отклонено entity_resid: 31.40736 не лучше 30.98137
+22:14:34 [I] === гипотеза drop_context: убрать признаки, чьи значения в тесте не встречались в train (погода нового года и т.п.) (лимит 311s, rss=0.3GB avail=2.0GB)
+22:14:36 [I]   drop_context fold 1/2: rmse=31.02841 (2s) rss=0.3GB avail=2.0GB
+22:14:37 [I]   drop_context fold 2/2: rmse=31.57741 (1s) rss=0.3GB avail=2.0GB
+22:14:38 [I]   drop_context refit на всём train: 48 итераций (1s)
+22:14:38 [I] drop_context: CV rmse=31.28013 (folds [31.0284, 31.5774]) за 4s
+22:14:40 [I]   drop_context~1 fold 1/2: rmse=31.20823 (1s) rss=0.3GB avail=2.0GB
+22:14:41 [I]   drop_context~1 fold 2/2: rmse=31.63781 (1s) rss=0.3GB avail=2.0GB
+22:14:42 [I]   drop_context~1 refit на всём train: 57 итераций (1s)
+22:14:42 [I] drop_context~1: CV rmse=31.40499 (folds [31.2082, 31.6378]) за 4s
+22:14:43 [I]   drop_context~2 fold 1/2: rmse=31.75488 (1s) rss=0.3GB avail=2.0GB
+22:14:44 [I]   drop_context~2 fold 2/2: rmse=31.45531 (1s) rss=0.3GB avail=2.1GB
+22:14:45 [I]   drop_context~2 refit на всём train: 38 итераций (1s)
+22:14:45 [I] drop_context~2: CV rmse=31.61853 (folds [31.7549, 31.4553]) за 3s
+22:14:45 [I] drop_context: среднее по 3 сидам -> rmse=30.94716 (сиды: [31.2801, 31.405, 31.6185])
+22:14:45 [I] >>> ПРИНЯТО drop_context: rmse 30.94716 (было 30.98137)
+22:14:45 [I] submission.csv записан (drop_context): 22449 строк, колонки ['id', 'site_eui'], mean=83.74
+22:14:45 [I] === гипотеза drop_context_all: убрать контекстные признаки и всё, что с ними сильно коррелирует (лимит 311s, rss=0.3GB avail=2.1GB)
+22:14:46 [I]   drop_context_all fold 1/2: rmse=31.29565 (1s) rss=0.3GB avail=2.1GB
+22:14:47 [I]   drop_context_all fold 2/2: rmse=31.15224 (1s) rss=0.3GB avail=2.1GB
+22:14:48 [I]   drop_context_all refit на всём train: 41 итераций (1s)
+22:14:48 [I] drop_context_all: CV rmse=31.23029 (folds [31.2957, 31.1522]) за 3s
+22:14:49 [I]   drop_context_all~1 fold 1/2: rmse=30.91717 (1s) rss=0.3GB avail=2.0GB
+22:14:49 [I]   drop_context_all~1 fold 2/2: rmse=30.96381 (1s) rss=0.3GB avail=2.1GB
+22:14:50 [I]   drop_context_all~1 refit на всём train: 44 итераций (1s)
+22:14:50 [I] drop_context_all~1: CV rmse=30.93846 (folds [30.9172, 30.9638]) за 2s
+22:14:53 [I]   drop_context_all~2 fold 1/2: rmse=31.13380 (3s) rss=0.3GB avail=2.0GB
+22:14:54 [I]   drop_context_all~2 fold 2/2: rmse=31.28483 (1s) rss=0.3GB avail=2.0GB
+22:14:55 [I]   drop_context_all~2 refit на всём train: 54 итераций (1s)
+22:14:55 [I] drop_context_all~2: CV rmse=31.20281 (folds [31.1338, 31.2848]) за 5s
+22:14:55 [I] drop_context_all: среднее по 3 сидам -> rmse=30.74282 (сиды: [31.2303, 30.9385, 31.2028])
+22:14:55 [I] >>> ПРИНЯТО drop_context_all: rmse 30.74282 (было 30.94716)
+22:14:55 [I] submission.csv записан (drop_context_all): 22449 строк, колонки ['id', 'site_eui'], mean=82.23
+22:14:55 [I] === гипотеза ctx_norm: контекстные признаки нормируются внутри периода (z-score): уровень нового периода неизвестен, а положение относительно других строк того же периода переносится (лимит 311s, rss=0.3GB avail=2.0GB)
+22:14:57 [I]   ctx_norm fold 1/2: rmse=31.76111 (1s) rss=0.3GB avail=2.0GB
+22:15:02 [I]   ctx_norm fold 2/2: rmse=31.39542 (6s) rss=0.3GB avail=2.0GB
+22:15:04 [I]   ctx_norm refit на всём train: 58 итераций (2s)
+22:15:04 [I] ctx_norm: CV rmse=31.59476 (folds [31.7611, 31.3954]) за 9s
+22:15:05 [I]   ctx_norm~1 fold 1/2: rmse=31.18221 (1s) rss=0.3GB avail=2.0GB
+22:15:06 [I]   ctx_norm~1 fold 2/2: rmse=31.26057 (1s) rss=0.3GB avail=2.0GB
+22:15:07 [I]   ctx_norm~1 refit на всём train: 39 итераций (1s)
+22:15:07 [I] ctx_norm~1: CV rmse=31.21799 (folds [31.1822, 31.2606]) за 3s
+22:15:08 [I]   ctx_norm~2 fold 1/2: rmse=32.36916 (1s) rss=0.3GB avail=2.0GB
+22:15:09 [I]   ctx_norm~2 fold 2/2: rmse=31.41724 (1s) rss=0.3GB avail=2.0GB
+22:15:11 [I]   ctx_norm~2 refit на всём train: 39 итераций (1s)
+22:15:11 [I] ctx_norm~2: CV rmse=31.93828 (folds [32.3692, 31.4172]) за 3s
+22:15:11 [I] ctx_norm: среднее по 3 сидам -> rmse=31.19940 (сиды: [31.5948, 31.218, 31.9383])
+22:15:11 [I] отклонено ctx_norm: 31.19940 не лучше 30.74282
+22:15:11 [I] === гипотеза ctx_norm_keep: нормированный контекст добавляется к сырому (сырой не удаляется) (лимит 311s, rss=0.3GB avail=2.0GB)
+22:15:12 [I]   ctx_norm_keep fold 1/2: rmse=31.09045 (2s) rss=0.4GB avail=2.0GB
+22:15:14 [I]   ctx_norm_keep fold 2/2: rmse=32.25232 (1s) rss=0.3GB avail=2.0GB
+22:15:16 [I]   ctx_norm_keep refit на всём train: 47 итераций (2s)
+22:15:16 [I] ctx_norm_keep: CV rmse=31.62595 (folds [31.0904, 32.2523]) за 5s
+22:15:17 [I]   ctx_norm_keep~1 fold 1/2: rmse=31.44438 (1s) rss=0.4GB avail=2.0GB
+22:15:18 [I]   ctx_norm_keep~1 fold 2/2: rmse=31.10609 (1s) rss=0.4GB avail=2.0GB
+22:15:20 [I]   ctx_norm_keep~1 refit на всём train: 40 итераций (2s)
+22:15:20 [I] ctx_norm_keep~1: CV rmse=31.29046 (folds [31.4444, 31.1061]) за 5s
+22:15:22 [I]   ctx_norm_keep~2 fold 1/2: rmse=32.36794 (2s) rss=0.4GB avail=2.0GB
+22:15:24 [I]   ctx_norm_keep~2 fold 2/2: rmse=31.25505 (1s) rss=0.4GB avail=2.0GB
+22:15:25 [I]   ctx_norm_keep~2 refit на всём train: 44 итераций (1s)
+22:15:25 [I] ctx_norm_keep~2: CV rmse=31.86491 (folds [32.3679, 31.255]) за 5s
+22:15:25 [I] ctx_norm_keep: среднее по 3 сидам -> rmse=31.09574 (сиды: [31.6259, 31.2905, 31.8649])
+22:15:25 [I] отклонено ctx_norm_keep: 31.09574 не лучше 30.74282
+22:15:25 [I] === гипотеза ctx_lag: изменение нормированного контекста относительно прошлого периода той же сущности (лимит 311s, rss=0.3GB avail=2.1GB)
+22:15:26 [I]   ctx_lag fold 1/2: rmse=31.67247 (1s) rss=0.3GB avail=2.0GB
+22:15:28 [I]   ctx_lag fold 2/2: rmse=30.94832 (1s) rss=0.3GB avail=2.0GB
+22:15:29 [I]   ctx_lag refit на всём train: 47 итераций (1s)
+22:15:29 [I] ctx_lag: CV rmse=31.34408 (folds [31.6725, 30.9483]) за 3s
+22:15:30 [I]   ctx_lag~1 fold 1/2: rmse=31.61878 (1s) rss=0.4GB avail=2.0GB
+22:15:31 [I]   ctx_lag~1 fold 2/2: rmse=31.23997 (1s) rss=0.3GB avail=2.0GB
+22:15:31 [I]   ctx_lag~1 refit на всём train: 36 итераций (1s)
+22:15:31 [I] ctx_lag~1: CV rmse=31.44648 (folds [31.6188, 31.24]) за 3s
+22:15:33 [I]   ctx_lag~2 fold 1/2: rmse=31.50359 (1s) rss=0.4GB avail=2.0GB
+22:15:34 [I]   ctx_lag~2 fold 2/2: rmse=31.32389 (1s) rss=0.3GB avail=2.0GB
+22:15:35 [I]   ctx_lag~2 refit на всём train: 46 итераций (1s)
+22:15:35 [I] ctx_lag~2: CV rmse=31.42171 (folds [31.5036, 31.3239]) за 3s
+22:15:35 [I] ctx_lag: среднее по 3 сидам -> rmse=30.97203 (сиды: [31.3441, 31.4465, 31.4217])
+22:15:35 [I] отклонено ctx_lag: 30.97203 не лучше 30.74282
+22:15:35 [I] === гипотеза recency: веса свежести: поздние периоды train важнее при обучении (тест — следующий период) (лимит 311s, rss=0.3GB avail=2.0GB)
+22:15:36 [I]   recency fold 1/2: rmse=31.05036 (1s) rss=0.3GB avail=2.0GB
+22:15:36 [I]   recency fold 2/2: rmse=30.52646 (1s) rss=0.3GB avail=2.0GB
+22:15:37 [I]   recency refit на всём train: 47 итераций (1s)
+22:15:37 [I] recency: CV rmse=30.81239 (folds [31.0504, 30.5265]) за 2s
+22:15:38 [I]   recency~1 fold 1/2: rmse=30.85083 (1s) rss=0.3GB avail=2.0GB
+22:15:39 [I]   recency~1 fold 2/2: rmse=31.07781 (1s) rss=0.3GB avail=2.0GB
+22:15:40 [I]   recency~1 refit на всём train: 45 итераций (1s)
+22:15:40 [I] recency~1: CV rmse=30.95461 (folds [30.8508, 31.0778]) за 3s
+22:15:41 [I]   recency~2 fold 1/2: rmse=30.86800 (2s) rss=0.3GB avail=2.0GB
+22:15:42 [I]   recency~2 fold 2/2: rmse=31.05079 (1s) rss=0.3GB avail=2.0GB
+22:15:43 [I]   recency~2 refit на всём train: 51 итераций (1s)
+22:15:43 [I] recency~2: CV rmse=30.95155 (folds [30.868, 31.0508]) за 3s
+22:15:43 [I] recency: среднее по 3 сидам -> rmse=30.51951 (сиды: [30.8124, 30.9546, 30.9515])
+22:15:43 [I] >>> ПРИНЯТО recency: rmse 30.51951 (было 30.74282)
+22:15:43 [I] submission.csv записан (recency): 22449 строк, колонки ['id', 'site_eui'], mean=81.4
+22:15:43 [I] === гипотеза lgb_full: LightGBM с меньшим learning_rate и ранней остановкой (лимит 311s, rss=0.3GB avail=2.0GB)
+22:15:47 [I]   lgb_full fold 1/2: rmse=30.34030 (4s) rss=0.3GB avail=2.0GB
+22:15:52 [I]   lgb_full fold 2/2: rmse=30.44493 (4s) rss=0.3GB avail=2.0GB
+22:15:55 [I]   lgb_full refit на всём train: 189 итераций (3s)
+22:15:55 [I] lgb_full: CV rmse=30.38809 (folds [30.3403, 30.4449]) за 11s
+22:15:58 [I]   lgb_full~1 fold 1/2: rmse=30.44197 (4s) rss=0.3GB avail=2.0GB
+22:16:03 [I]   lgb_full~1 fold 2/2: rmse=30.57089 (4s) rss=0.3GB avail=2.1GB
+22:16:07 [I]   lgb_full~1 refit на всём train: 252 итераций (4s)
+22:16:07 [I] lgb_full~1: CV rmse=30.50087 (folds [30.442, 30.5709]) за 12s
+22:16:10 [I]   lgb_full~2 fold 1/2: rmse=30.52559 (3s) rss=0.3GB avail=2.0GB
+22:16:13 [I]   lgb_full~2 fold 2/2: rmse=30.77851 (3s) rss=0.3GB avail=2.0GB
+22:16:16 [I]   lgb_full~2 refit на всём train: 178 итераций (3s)
+22:16:16 [I] lgb_full~2: CV rmse=30.64127 (folds [30.5256, 30.7785]) за 9s
+22:16:16 [I] lgb_full: среднее по 3 сидам -> rmse=30.36290 (сиды: [30.3881, 30.5009, 30.6413])
+22:16:16 [I] >>> ПРИНЯТО lgb_full: rmse 30.36290 (было 30.51951)
+22:16:16 [I] submission.csv записан (lgb_full): 22449 строк, колонки ['id', 'site_eui'], mean=81.37
+22:16:16 [I] === гипотеза drop_time: убрать саму временную колонку (тест — новый период, модель не умеет экстраполировать) (лимит 184s, rss=0.3GB avail=2.0GB)
+22:16:19 [I]   drop_time fold 1/2: rmse=30.40020 (3s) rss=0.3GB avail=2.0GB
+22:16:21 [I]   drop_time fold 2/2: rmse=30.80261 (2s) rss=0.3GB avail=2.1GB
+22:16:23 [I]   drop_time refit на всём train: 133 итераций (2s)
+22:16:23 [I] drop_time: CV rmse=30.58449 (folds [30.4002, 30.8026]) за 7s
+22:16:26 [I]   drop_time~1 fold 1/2: rmse=30.46143 (3s) rss=0.3GB avail=2.1GB
+22:16:28 [I]   drop_time~1 fold 2/2: rmse=30.83061 (2s) rss=0.3GB avail=2.1GB
+22:16:30 [I]   drop_time~1 refit на всём train: 140 итераций (2s)
+22:16:30 [I] drop_time~1: CV rmse=30.63045 (folds [30.4614, 30.8306]) за 7s
+22:16:34 [I]   drop_time~2 fold 1/2: rmse=30.42263 (3s) rss=0.3GB avail=2.1GB
+22:16:37 [I]   drop_time~2 fold 2/2: rmse=30.70939 (3s) rss=0.3GB avail=2.1GB
+22:16:39 [I]   drop_time~2 refit на всём train: 192 итераций (3s)
+22:16:39 [I] drop_time~2: CV rmse=30.55382 (folds [30.4226, 30.7094]) за 9s
+22:16:39 [I] drop_time: среднее по 3 сидам -> rmse=30.45018 (сиды: [30.5845, 30.6305, 30.5538])
+22:16:39 [I] отклонено drop_time: 30.45018 не лучше 30.36290
+22:16:39 [I] === гипотеза fe1: признаки: частоты категорий, индикаторы пропусков (лимит 190s, rss=0.3GB avail=2.1GB)
+22:16:39 [I] признаки уровня fe1: 72 колонок
+22:16:43 [I]   fe1 fold 1/2: rmse=30.58010 (4s) rss=0.4GB avail=2.1GB
+22:16:48 [I]   fe1 fold 2/2: rmse=30.27380 (5s) rss=0.4GB avail=2.0GB
+22:16:52 [I]   fe1 refit на всём train: 209 итераций (3s)
+22:16:52 [I] fe1: CV rmse=30.44071 (folds [30.5801, 30.2738]) за 12s
+22:16:56 [I]   fe1~1 fold 1/2: rmse=30.72584 (5s) rss=0.4GB avail=2.0GB
+22:17:00 [I]   fe1~1 fold 2/2: rmse=30.41597 (3s) rss=0.4GB avail=2.0GB
+22:17:05 [I]   fe1~1 refit на всём train: 200 итераций (5s)
+22:17:05 [I] fe1~1: CV rmse=30.58482 (folds [30.7258, 30.416]) за 13s
+22:17:09 [I]   fe1~2 fold 1/2: rmse=30.40109 (4s) rss=0.4GB avail=2.0GB
+22:17:12 [I]   fe1~2 fold 2/2: rmse=30.31597 (3s) rss=0.4GB avail=2.0GB
+22:17:16 [I]   fe1~2 refit на всём train: 168 итераций (3s)
+22:17:16 [I] fe1~2: CV rmse=30.36228 (folds [30.4011, 30.316]) за 11s
+22:17:16 [I] fe1: среднее по 3 сидам -> rmse=30.30997 (сиды: [30.4407, 30.5848, 30.3623])
+22:17:16 [I] >>> ПРИНЯТО fe1: rmse 30.30997 (было 30.36290)
+22:17:16 [I] submission.csv записан (fe1): 22449 строк, колонки ['id', 'site_eui'], mean=82.03
+22:17:16 [I] === гипотеза sqrt_target: регрессия на sqrt(target) (лимит 158s, rss=0.3GB avail=2.0GB)
+22:17:22 [I]   sqrt_target fold 1/2: rmse=29.99238 (6s) rss=0.4GB avail=1.9GB
+22:17:26 [I]   sqrt_target fold 2/2: rmse=29.80724 (4s) rss=0.4GB avail=1.9GB
+22:17:31 [I]   sqrt_target refit на всём train: 207 итераций (5s)
+22:17:31 [I] sqrt_target: CV rmse=29.90804 (folds [29.9924, 29.8072]) за 15s
+22:17:36 [I]   sqrt_target~1 fold 1/2: rmse=30.00671 (5s) rss=0.4GB avail=1.9GB
+22:17:40 [I]   sqrt_target~1 fold 2/2: rmse=30.17288 (4s) rss=0.4GB avail=1.9GB
+22:17:43 [I]   sqrt_target~1 refit на всём train: 164 итераций (3s)
+22:17:43 [I] sqrt_target~1: CV rmse=30.08265 (folds [30.0067, 30.1729]) за 12s
+22:17:46 [I]   sqrt_target~2 fold 1/2: rmse=30.16350 (3s) rss=0.4GB avail=1.9GB
+22:17:48 [I]   sqrt_target~2 fold 2/2: rmse=29.93344 (3s) rss=0.4GB avail=1.9GB
+22:17:51 [I]   sqrt_target~2 refit на всём train: 161 итераций (3s)
+22:17:51 [I] sqrt_target~2: CV rmse=30.05874 (folds [30.1635, 29.9334]) за 8s
+22:17:51 [I] sqrt_target: среднее по 3 сидам -> rmse=29.92485 (сиды: [29.908, 30.0827, 30.0587])
+22:17:51 [I] >>> ПРИНЯТО sqrt_target: rmse 29.92485 (было 30.30997)
+22:17:51 [I] submission.csv записан (sqrt_target): 22449 строк, колонки ['id', 'site_eui'], mean=79.37
+22:17:51 [I] === гипотеза log_target: регрессия на log1p(target) с обратным преобразованием (лимит 158s, rss=0.3GB avail=2.0GB)
+22:17:57 [I]   log_target fold 1/2: rmse=31.06523 (6s) rss=0.4GB avail=1.9GB
+22:18:00 [I]   log_target fold 2/2: rmse=32.09696 (3s) rss=0.4GB avail=1.9GB
+22:18:05 [I]   log_target refit на всём train: 156 итераций (5s)
+22:18:05 [I] log_target: CV rmse=31.54023 (folds [31.0652, 32.097]) за 14s
+22:18:11 [I]   log_target~1 fold 1/2: rmse=31.16459 (6s) rss=0.4GB avail=1.9GB
+22:18:17 [I]   log_target~1 fold 2/2: rmse=31.72550 (6s) rss=0.4GB avail=1.9GB
+22:18:23 [I]   log_target~1 refit на всём train: 160 итераций (6s)
+22:18:23 [I] log_target~1: CV rmse=31.42179 (folds [31.1646, 31.7255]) за 18s
+22:18:31 [I]   log_target~2 fold 1/2: rmse=31.43498 (8s) rss=0.4GB avail=1.7GB
+22:18:36 [I]   log_target~2 fold 2/2: rmse=31.69852 (5s) rss=0.4GB avail=1.7GB
+22:18:40 [I]   log_target~2 refit на всём train: 183 итераций (4s)
+22:18:40 [I] log_target~2: CV rmse=31.55551 (folds [31.435, 31.6985]) за 17s
+22:18:40 [I] log_target: среднее по 3 сидам -> rmse=31.42433 (сиды: [31.5402, 31.4218, 31.5555])
+22:18:40 [I] отклонено log_target: 31.42433 не лучше 29.92485
+22:18:40 [I] === гипотеза xgboost: XGBoost hist (лимит 238s, rss=0.3GB avail=1.8GB)
+22:18:52 [I]   xgboost fold 1/2: rmse=29.88630 (13s) rss=0.4GB avail=1.7GB
+22:19:00 [I]   xgboost fold 2/2: rmse=29.98696 (8s) rss=0.3GB avail=1.7GB
+22:19:05 [I]   xgboost refit на всём train: 136 итераций (4s)
+22:19:05 [I] xgboost: CV rmse=29.93228 (folds [29.8863, 29.987]) за 25s
+22:19:11 [I]   xgboost~1 fold 1/2: rmse=30.25263 (6s) rss=0.3GB avail=1.7GB
+22:19:15 [I]   xgboost~1 fold 2/2: rmse=30.33745 (5s) rss=0.3GB avail=1.7GB
+22:19:18 [I]   xgboost~1 refit на всём train: 102 итераций (3s)
+22:19:18 [I] xgboost~1: CV rmse=30.29137 (folds [30.2526, 30.3375]) за 14s
+22:19:23 [I]   xgboost~2 fold 1/2: rmse=30.22416 (5s) rss=0.4GB avail=1.7GB
+22:19:27 [I]   xgboost~2 fold 2/2: rmse=29.80058 (4s) rss=0.3GB avail=1.7GB
+22:19:32 [I]   xgboost~2 refit на всём train: 120 итераций (5s)
+22:19:32 [I] xgboost~2: CV rmse=30.03160 (folds [30.2242, 29.8006]) за 14s
+22:19:32 [I] xgboost: среднее по 3 сидам -> rmse=29.88584 (сиды: [29.9323, 30.2914, 30.0316])
+22:19:32 [I] >>> ПРИНЯТО xgboost: rmse 29.88584 (было 29.92485)
+22:19:32 [I] submission.csv записан (xgboost): 22449 строк, колонки ['id', 'site_eui'], mean=78.77
+22:19:32 [I] === тюнинг LightGBM: бюджет 300s, ~60s на пробу
+22:19:36 [I]   tune_2 fold 1/2: rmse=30.18603 (4s) rss=0.4GB avail=1.7GB
+22:19:38 [I]   tune_2 fold 2/2: rmse=30.46765 (2s) rss=0.4GB avail=1.7GB
+22:19:40 [I]   tune_2 refit на всём train: 90 итераций (2s)
+22:19:40 [I] tune_2: CV rmse=30.31487 (folds [30.186, 30.4676]) за 7s
+22:19:40 [I] отклонено tune_2: 30.31487 не лучше 29.88584
+22:19:48 [I]   tune_3 fold 1/2: rmse=30.90274 (8s) rss=0.4GB avail=1.7GB
+22:19:54 [I]   tune_3 fold 2/2: rmse=33.08458 (6s) rss=0.3GB avail=1.7GB
+22:20:02 [I]   tune_3 refit на всём train: 201 итераций (8s)
+22:20:02 [I] tune_3: CV rmse=31.91690 (folds [30.9027, 33.0846]) за 22s
+22:20:02 [I] отклонено tune_3: 31.91690 не лучше 29.88584
+22:20:04 [I]   tune_4 fold 1/2: rmse=30.50745 (2s) rss=0.4GB avail=1.8GB
+22:20:06 [I]   tune_4 fold 2/2: rmse=31.56241 (2s) rss=0.4GB avail=1.8GB
+22:20:08 [I]   tune_4 refit на всём train: 98 итераций (2s)
+22:20:08 [I] tune_4: CV rmse=30.99332 (folds [30.5074, 31.5624]) за 6s
+22:20:08 [I] отклонено tune_4: 30.99332 не лучше 29.88584
+22:20:10 [I]   tune_5 fold 1/2: rmse=29.98521 (2s) rss=0.4GB avail=1.8GB
+22:20:12 [I]   tune_5 fold 2/2: rmse=29.88228 (2s) rss=0.4GB avail=1.8GB
+22:20:14 [I]   tune_5 refit на всём train: 249 итераций (2s)
+22:20:14 [I] tune_5: CV rmse=29.93828 (folds [29.9852, 29.8823]) за 6s
+22:20:14 [I] отклонено tune_5: 29.93828 не лучше 29.88584
+22:20:17 [I]   tune_6 fold 1/2: rmse=29.54174 (3s) rss=0.4GB avail=1.8GB
+22:20:19 [I]   tune_6 fold 2/2: rmse=30.23279 (2s) rss=0.4GB avail=1.8GB
+22:20:22 [I]   tune_6 refit на всём train: 429 итераций (3s)
+22:20:22 [I] tune_6: CV rmse=29.85907 (folds [29.5417, 30.2328]) за 8s
+22:20:22 [I] >>> ПРИНЯТО tune_6: rmse 29.85907 (было 29.88584)
+22:20:22 [I] submission.csv записан (tune_6): 22449 строк, колонки ['id', 'site_eui'], mean=80.47
+22:20:29 [I]   tune_7 fold 1/2: rmse=29.46270 (7s) rss=0.4GB avail=1.8GB
+22:20:33 [I]   tune_7 fold 2/2: rmse=30.29843 (4s) rss=0.4GB avail=1.8GB
+22:20:38 [I]   tune_7 refit на всём train: 744 итераций (5s)
+22:20:38 [I] tune_7: CV rmse=29.84698 (folds [29.4627, 30.2984]) за 16s
+22:20:38 [I] >>> ПРИНЯТО tune_7: rmse 29.84698 (было 29.85907)
+22:20:38 [I] submission.csv записан (tune_7): 22449 строк, колонки ['id', 'site_eui'], mean=79.68
+22:20:41 [I]   tune_8 fold 1/2: rmse=29.94169 (2s) rss=0.4GB avail=1.8GB
+22:20:43 [I]   tune_8 fold 2/2: rmse=30.56739 (2s) rss=0.4GB avail=1.8GB
+22:20:44 [I]   tune_8 refit на всём train: 139 итераций (1s)
+22:20:44 [I] tune_8: CV rmse=30.22883 (folds [29.9417, 30.5674]) за 5s
+22:20:44 [I] отклонено tune_8: 30.22883 не лучше 29.84698
+22:20:48 [I]   tune_9 fold 1/2: rmse=30.25202 (3s) rss=0.4GB avail=1.8GB
+22:20:50 [I]   tune_9 fold 2/2: rmse=29.91180 (3s) rss=0.4GB avail=1.8GB
+22:20:52 [I]   tune_9 refit на всём train: 66 итераций (2s)
+22:20:52 [I] tune_9: CV rmse=30.09724 (folds [30.252, 29.9118]) за 8s
+22:20:52 [I] отклонено tune_9: 30.09724 не лучше 29.84698
+22:21:02 [I]   tune_10 fold 1/2: rmse=30.81874 (10s) rss=0.4GB avail=1.8GB
+22:21:12 [I]   tune_10 fold 2/2: rmse=34.45863 (10s) rss=0.4GB avail=1.8GB
+22:21:21 [I]   tune_10 refit на всём train: 988 итераций (9s)
+22:21:21 [I] tune_10: CV rmse=32.53032 (folds [30.8187, 34.4586]) за 28s
+22:21:21 [I] отклонено tune_10: 32.53032 не лучше 29.84698
+22:21:25 [I]   tune_11 fold 1/2: rmse=30.10469 (4s) rss=0.4GB avail=1.8GB
+22:21:26 [I]   tune_11 fold 2/2: rmse=31.68912 (2s) rss=0.4GB avail=1.9GB
+22:21:30 [I]   tune_11 refit на всём train: 553 итераций (3s)
+22:21:30 [I] tune_11: CV rmse=30.83783 (folds [30.1047, 31.6891]) за 9s
+22:21:30 [I] отклонено tune_11: 30.83783 не лучше 29.84698
+22:21:32 [I]   tune_12 fold 1/2: rmse=30.27320 (1s) rss=0.4GB avail=1.9GB
+22:21:33 [I]   tune_12 fold 2/2: rmse=29.85475 (1s) rss=0.4GB avail=1.9GB
+22:21:34 [I]   tune_12 refit на всём train: 77 итераций (1s)
+22:21:34 [I] tune_12: CV rmse=30.08297 (folds [30.2732, 29.8547]) за 4s
+22:21:34 [I] отклонено tune_12: 30.08297 не лучше 29.84698
+22:21:37 [I]   tune_13 fold 1/2: rmse=29.65884 (3s) rss=0.4GB avail=1.9GB
+22:21:39 [I]   tune_13 fold 2/2: rmse=30.02857 (2s) rss=0.3GB avail=1.9GB
+22:21:42 [I]   tune_13 refit на всём train: 423 итераций (2s)
+22:21:42 [I] tune_13: CV rmse=29.82813 (folds [29.6588, 30.0286]) за 8s
+22:21:42 [I] >>> ПРИНЯТО tune_13: rmse 29.82813 (было 29.84698)
+22:21:42 [I] submission.csv записан (tune_13): 22449 строк, колонки ['id', 'site_eui'], mean=80.03
+22:21:44 [I]   tune_14 fold 1/2: rmse=29.62333 (2s) rss=0.4GB avail=1.9GB
+22:21:46 [I]   tune_14 fold 2/2: rmse=29.99002 (2s) rss=0.4GB avail=1.9GB
+22:21:48 [I]   tune_14 refit на всём train: 377 итераций (2s)
+22:21:48 [I] tune_14: CV rmse=29.79123 (folds [29.6233, 29.99]) за 6s
+22:21:48 [I] >>> ПРИНЯТО tune_14: rmse 29.79123 (было 29.82813)
+22:21:48 [I] submission.csv записан (tune_14): 22449 строк, колонки ['id', 'site_eui'], mean=79.62
+22:21:50 [I]   tune_15 fold 1/2: rmse=29.76526 (2s) rss=0.4GB avail=1.9GB
+22:21:52 [I]   tune_15 fold 2/2: rmse=29.74536 (2s) rss=0.4GB avail=1.9GB
+22:21:54 [I]   tune_15 refit на всём train: 256 итераций (2s)
+22:21:54 [I] tune_15: CV rmse=29.75618 (folds [29.7653, 29.7454]) за 6s
+22:21:54 [I] >>> ПРИНЯТО tune_15: rmse 29.75618 (было 29.79123)
+22:21:54 [I] submission.csv записан (tune_15): 22449 строк, колонки ['id', 'site_eui'], mean=79.7
+22:21:57 [I]   tune_16 fold 1/2: rmse=29.78849 (3s) rss=0.4GB avail=1.9GB
+22:21:59 [I]   tune_16 fold 2/2: rmse=29.76289 (2s) rss=0.4GB avail=1.9GB
+22:22:02 [I]   tune_16 refit на всём train: 236 итераций (3s)
+22:22:02 [I] tune_16: CV rmse=29.77681 (folds [29.7885, 29.7629]) за 8s
+22:22:02 [I] отклонено tune_16: 29.77681 не лучше 29.75618
+22:22:04 [I]   tune_17 fold 1/2: rmse=29.92974 (2s) rss=0.4GB avail=1.8GB
+22:22:09 [I]   tune_17 fold 2/2: rmse=30.24204 (5s) rss=0.4GB avail=1.7GB
+22:22:11 [I]   tune_17 refit на всём train: 212 итераций (3s)
+22:22:11 [I] tune_17: CV rmse=30.07266 (folds [29.9297, 30.242]) за 9s
+22:22:11 [I] отклонено tune_17: 30.07266 не лучше 29.75618
+22:22:15 [I]   tune_18 fold 1/2: rmse=30.42877 (4s) rss=0.4GB avail=1.9GB
+22:22:17 [I]   tune_18 fold 2/2: rmse=30.13590 (2s) rss=0.4GB avail=1.9GB
+22:22:19 [I]   tune_18 refit на всём train: 115 итераций (2s)
+22:22:19 [I] tune_18: CV rmse=30.29547 (folds [30.4288, 30.1359]) за 8s
+22:22:19 [I] отклонено tune_18: 30.29547 не лучше 29.75618
+22:22:22 [I]   tune_19 fold 1/2: rmse=30.17936 (3s) rss=0.4GB avail=1.9GB
+22:22:24 [I]   tune_19 fold 2/2: rmse=30.20622 (3s) rss=0.4GB avail=1.9GB
+22:22:29 [I]   tune_19 refit на всём train: 261 итераций (4s)
+22:22:29 [I] tune_19: CV rmse=30.19162 (folds [30.1794, 30.2062]) за 9s
+22:22:29 [I] отклонено tune_19: 30.19162 не лучше 29.75618
+22:22:31 [I]   tune_20 fold 1/2: rmse=30.00916 (2s) rss=0.4GB avail=1.8GB
+22:22:33 [I]   tune_20 fold 2/2: rmse=29.92196 (2s) rss=0.4GB avail=1.9GB
+22:22:34 [I]   tune_20 refit на всём train: 133 итераций (2s)
+22:22:34 [I] tune_20: CV rmse=29.96940 (folds [30.0092, 29.922]) за 6s
+22:22:34 [I] отклонено tune_20: 29.96940 не лучше 29.75618
+22:22:38 [I]   tune_21 fold 1/2: rmse=30.26734 (3s) rss=0.4GB avail=1.9GB
+22:22:40 [I]   tune_21 fold 2/2: rmse=30.87980 (2s) rss=0.4GB avail=1.9GB
+22:22:43 [I]   tune_21 refit на всём train: 344 итераций (3s)
+22:22:43 [I] tune_21: CV rmse=30.54835 (folds [30.2673, 30.8798]) за 8s
+22:22:43 [I] отклонено tune_21: 30.54835 не лучше 29.75618
+22:22:46 [I]   tune_22 fold 1/2: rmse=29.98421 (3s) rss=0.4GB avail=1.9GB
+22:22:49 [I]   tune_22 fold 2/2: rmse=30.28373 (3s) rss=0.4GB avail=1.9GB
+22:22:51 [I]   tune_22 refit на всём train: 201 итераций (3s)
+22:22:51 [I] tune_22: CV rmse=30.12126 (folds [29.9842, 30.2837]) за 9s
+22:22:51 [I] отклонено tune_22: 30.12126 не лучше 29.75618
+22:22:54 [I]   tune_23 fold 1/2: rmse=29.61373 (3s) rss=0.4GB avail=1.9GB
+22:22:57 [I]   tune_23 fold 2/2: rmse=29.79391 (3s) rss=0.4GB avail=1.9GB
+22:23:01 [I]   tune_23 refit на всём train: 417 итераций (4s)
+22:23:01 [I] tune_23: CV rmse=29.69609 (folds [29.6137, 29.7939]) за 9s
+22:23:01 [I] >>> ПРИНЯТО tune_23: rmse 29.69609 (было 29.75618)
+22:23:01 [I] submission.csv записан (tune_23): 22449 строк, колонки ['id', 'site_eui'], mean=79.51
+22:23:14 [I]   tune_24 fold 1/2: rmse=29.76532 (12s) rss=0.4GB avail=1.8GB
+22:23:16 [I]   tune_24 fold 2/2: rmse=29.84500 (2s) rss=0.4GB avail=1.8GB
+22:23:18 [I]   tune_24 refit на всём train: 265 итераций (3s)
+22:23:18 [I] tune_24: CV rmse=29.80171 (folds [29.7653, 29.845]) за 17s
+22:23:18 [I] отклонено tune_24: 29.80171 не лучше 29.69609
+22:23:22 [I]   tune_25 fold 1/2: rmse=29.77537 (4s) rss=0.4GB avail=1.9GB
+22:23:28 [I]   tune_25 fold 2/2: rmse=29.71780 (6s) rss=0.4GB avail=1.8GB
+22:23:36 [I]   tune_25 refit на всём train: 370 итераций (8s)
+22:23:36 [I] tune_25: CV rmse=29.74911 (folds [29.7754, 29.7178]) за 17s
+22:23:36 [I] отклонено tune_25: 29.74911 не лучше 29.69609
+22:23:42 [I]   tune_26 fold 1/2: rmse=29.63183 (6s) rss=0.4GB avail=1.7GB
+22:23:45 [I]   tune_26 fold 2/2: rmse=30.10381 (3s) rss=0.4GB avail=1.7GB
+22:23:48 [I]   tune_26 refit на всём train: 245 итераций (4s)
+22:23:48 [I] tune_26: CV rmse=29.84814 (folds [29.6318, 30.1038]) за 13s
+22:23:48 [I] отклонено tune_26: 29.84814 не лучше 29.69609
+22:23:55 [I]   tune_27 fold 1/2: rmse=30.09708 (7s) rss=0.4GB avail=1.6GB
+22:24:06 [I]   tune_27 fold 2/2: rmse=30.23898 (10s) rss=0.4GB avail=1.6GB
+22:24:16 [I]   tune_27 refit на всём train: 476 итераций (10s)
+22:24:16 [I] tune_27: CV rmse=30.16192 (folds [30.0971, 30.239]) за 28s
+22:24:16 [I] отклонено tune_27: 30.16192 не лучше 29.69609
+22:24:20 [I]   tune_28 fold 1/2: rmse=29.72446 (4s) rss=0.4GB avail=1.6GB
+22:24:25 [I]   tune_28 fold 2/2: rmse=30.01660 (5s) rss=0.4GB avail=1.6GB
+22:24:28 [I]   tune_28 refit на всём train: 232 итераций (4s)
+22:24:28 [I] tune_28: CV rmse=29.85813 (folds [29.7245, 30.0166]) за 12s
+22:24:28 [I] отклонено tune_28: 29.85813 не лучше 29.69609
+22:24:33 [I]   tune_29 fold 1/2: rmse=29.84795 (4s) rss=0.4GB avail=1.6GB
+22:24:37 [I]   tune_29 fold 2/2: rmse=29.83607 (5s) rss=0.4GB avail=1.6GB
+22:24:41 [I]   tune_29 refit на всём train: 376 итераций (4s)
+22:24:41 [I] tune_29: CV rmse=29.84253 (folds [29.8479, 29.8361]) за 13s
+22:24:41 [I] отклонено tune_29: 29.84253 не лучше 29.69609
+22:24:41 [I] тюнинг lgb завершён: 29 проб, лучший 29.696086229844724
+22:24:41 [I] === гипотеза catboost: CatBoost (нативные категории, другой тип бустинга) (лимит 396s, rss=0.3GB avail=1.6GB)
+22:24:46 [I] catboost: итерации ограничены 313 (0.126 с/итер, бюджет 44 с), lr 0.060 -> 0.288
+22:25:01 [I]   catboost fold 1/2: rmse=31.26155 (20s) rss=0.4GB avail=1.6GB
+22:25:04 [I] catboost: итерации ограничены 661 (0.076 с/итер, бюджет 56 с), lr 0.060 -> 0.136
+22:25:20 [I]   catboost fold 2/2: rmse=32.08605 (19s) rss=0.4GB avail=1.5GB
+22:25:30 [I]   catboost refit на всём train: 102 итераций (10s)
+22:25:30 [I] catboost: CV rmse=31.64046 (folds [31.2615, 32.086]) за 49s
+22:25:34 [I] catboost: итерации ограничены 339 (0.116 с/итер, бюджет 44 с), lr 0.060 -> 0.265
+22:25:51 [I]   catboost~1 fold 1/2: rmse=31.01310 (21s) rss=0.4GB avail=1.5GB
+22:25:54 [I] catboost: итерации ограничены 595 (0.084 с/итер, бюджет 56 с), lr 0.060 -> 0.151
+22:26:05 [I]   catboost~1 fold 2/2: rmse=32.62217 (14s) rss=0.4GB avail=1.5GB
+22:26:17 [I]   catboost~1 refit на всём train: 93 итераций (12s)
+22:26:17 [I] catboost~1: CV rmse=31.75750 (folds [31.0131, 32.6222]) за 47s
+22:26:19 [I] catboost: итерации ограничены 509 (0.078 с/итер, бюджет 44 с), lr 0.060 -> 0.177
+22:26:51 [I]   catboost~2 fold 1/2: rmse=30.95771 (35s) rss=0.4GB avail=1.4GB
+22:26:54 [I] catboost: итерации ограничены 547 (0.080 с/итер, бюджет 49 с), lr 0.060 -> 0.165
+22:27:11 [I]   catboost~2 fold 2/2: rmse=32.73866 (20s) rss=0.4GB avail=1.4GB
+22:27:29 [I]   catboost~2 refit на всём train: 142 итераций (18s)
+22:27:29 [I] catboost~2: CV rmse=31.78281 (folds [30.9577, 32.7387]) за 72s
+22:27:29 [I] catboost: среднее по 3 сидам -> rmse=31.27882 (сиды: [31.6405, 31.7575, 31.7828])
+22:27:29 [I] отклонено catboost: 31.27882 не лучше 29.69609
+22:27:29 [I] === гипотеза fe2: признаки: взаимодействия важных числовых, групповые средние (лимит 238s, rss=0.3GB avail=1.5GB)
+22:27:30 [I] признаки уровня fe2: 129 колонок
+22:27:37 [I]   fe2 fold 1/2: rmse=30.62863 (6s) rss=0.5GB avail=1.3GB
+22:27:42 [I]   fe2 fold 2/2: rmse=30.39257 (6s) rss=0.5GB avail=1.4GB
+22:27:46 [I]   fe2 refit на всём train: 186 итераций (4s)
+22:27:46 [I] fe2: CV rmse=30.52114 (folds [30.6286, 30.3926]) за 16s
+22:27:50 [I]   fe2~1 fold 1/2: rmse=30.30341 (4s) rss=0.5GB avail=1.4GB
+22:27:55 [I]   fe2~1 fold 2/2: rmse=30.58087 (4s) rss=0.5GB avail=1.4GB
+22:28:02 [I]   fe2~1 refit на всём train: 249 итераций (7s)
+22:28:02 [I] fe2~1: CV rmse=30.43034 (folds [30.3034, 30.5809]) за 16s
+22:28:08 [I]   fe2~2 fold 1/2: rmse=30.02964 (6s) rss=0.5GB avail=1.4GB
+22:28:12 [I]   fe2~2 fold 2/2: rmse=30.51847 (4s) rss=0.5GB avail=1.4GB
+22:28:22 [I]   fe2~2 refit на всём train: 251 итераций (10s)
+22:28:22 [I] fe2~2: CV rmse=30.25369 (folds [30.0296, 30.5185]) за 20s
+22:28:22 [I] fe2: среднее по 3 сидам -> rmse=30.26624 (сиды: [30.5211, 30.4303, 30.2537])
+22:28:22 [I] отклонено fe2: 30.26624 не лучше 29.69609
+22:28:22 [I] === гипотеза lgb_big: LightGBM: больше листьев, сильнее регуляризация (лимит 206s, rss=0.4GB avail=1.5GB)
+22:28:40 [I]   lgb_big fold 1/2: rmse=30.02624 (18s) rss=0.4GB avail=1.4GB
+22:28:53 [I]   lgb_big fold 2/2: rmse=30.96501 (12s) rss=0.4GB avail=1.4GB
+22:29:01 [I]   lgb_big refit на всём train: 247 итераций (9s)
+22:29:01 [I] lgb_big: CV rmse=30.45822 (folds [30.0262, 30.965]) за 39s
+22:29:09 [I]   lgb_big~1 fold 1/2: rmse=30.00551 (7s) rss=0.4GB avail=1.4GB
+22:29:15 [I]   lgb_big~1 fold 2/2: rmse=31.03988 (6s) rss=0.4GB avail=1.4GB
+22:29:21 [I]   lgb_big~1 refit на всём train: 192 итераций (6s)
+22:29:21 [I] lgb_big~1: CV rmse=30.48189 (folds [30.0055, 31.0399]) за 19s
+22:29:29 [I]   lgb_big~2 fold 1/2: rmse=30.25662 (8s) rss=0.4GB avail=1.4GB
+22:29:36 [I]   lgb_big~2 fold 2/2: rmse=30.91447 (7s) rss=0.4GB avail=1.4GB
+22:29:42 [I]   lgb_big~2 refit на всём train: 186 итераций (6s)
+22:29:42 [I] lgb_big~2: CV rmse=30.55858 (folds [30.2566, 30.9145]) за 21s
+22:29:42 [I] lgb_big: среднее по 3 сидам -> rmse=30.40054 (сиды: [30.4582, 30.4819, 30.5586])
+22:29:42 [I] отклонено lgb_big: 30.40054 не лучше 29.69609
+22:29:42 [I] === гипотеза lgb_dart_like: LightGBM: мелкие деревья, малый lr, много итераций (лимит 285s, rss=0.4GB avail=1.4GB)
+22:29:51 [I]   lgb_dart_like fold 1/2: rmse=29.86620 (9s) rss=0.4GB avail=1.4GB
+22:29:58 [I]   lgb_dart_like fold 2/2: rmse=29.97117 (7s) rss=0.4GB avail=1.4GB
+22:30:06 [I]   lgb_dart_like refit на всём train: 440 итераций (8s)
+22:30:06 [I] lgb_dart_like: CV rmse=29.91414 (folds [29.8662, 29.9712]) за 24s
+22:30:14 [I]   lgb_dart_like~1 fold 1/2: rmse=30.06434 (8s) rss=0.4GB avail=1.2GB
+22:30:41 [I]   lgb_dart_like~1 fold 2/2: rmse=30.08092 (27s) rss=0.4GB avail=1.4GB
+22:30:53 [I]   lgb_dart_like~1 refit на всём train: 404 итераций (12s)
+22:30:53 [I] lgb_dart_like~1: CV rmse=30.07191 (folds [30.0643, 30.0809]) за 47s
+22:31:15 [I]   lgb_dart_like~2 fold 1/2: rmse=30.09250 (22s) rss=0.4GB avail=1.4GB
+22:31:26 [I]   lgb_dart_like~2 fold 2/2: rmse=29.79236 (11s) rss=0.4GB avail=1.5GB
+22:31:35 [I]   lgb_dart_like~2 refit на всём train: 469 итераций (10s)
+22:31:35 [I] lgb_dart_like~2: CV rmse=29.95591 (folds [30.0925, 29.7924]) за 43s
+22:31:36 [I] lgb_dart_like: среднее по 3 сидам -> rmse=29.93983 (сиды: [29.9141, 30.0719, 29.9559])
+22:31:36 [I] отклонено lgb_dart_like: 29.93983 не лучше 29.69609
+22:31:43 [I]   seed_lgb_7 fold 1/2: rmse=29.84424 (8s) rss=0.5GB avail=1.6GB
+22:31:50 [I]   seed_lgb_7 fold 2/2: rmse=29.91823 (7s) rss=0.4GB avail=1.5GB
+22:31:55 [I]   seed_lgb_7 refit на всём train: 316 итераций (4s)
+22:31:55 [I] seed_lgb_7: CV rmse=29.87802 (folds [29.8442, 29.9182]) за 19s
+22:31:55 [I] отклонено seed_lgb_7: 29.87802 не лучше 29.69609
+22:32:02 [I]   seed_lgb_2024 fold 1/2: rmse=29.42221 (7s) rss=0.5GB avail=1.5GB
+22:32:09 [I]   seed_lgb_2024 fold 2/2: rmse=30.03988 (7s) rss=0.4GB avail=1.5GB
+22:32:14 [I]   seed_lgb_2024 refit на всём train: 365 итераций (6s)
+22:32:14 [I] seed_lgb_2024: CV rmse=29.70567 (folds [29.4222, 30.0399]) за 20s
+22:32:14 [I] отклонено seed_lgb_2024: 29.70567 не лучше 29.69609
+22:32:14 [I] усреднение по сидам ['tune_23', 'seed_lgb_7', 'seed_lgb_2024']: 29.64836
+22:32:15 [I] submission.csv записан (seed_avg): 22449 строк, колонки ['id', 'site_eui'], mean=79.28
+22:32:15 [I] бленд: {'tune_23': 0.26, 'seed_lgb_2024': 0.26, 'tune_16': 0.05, 'xgboost': 0.42} -> rmse=29.39322 (лучший одиночный 29.64836)
+22:32:15 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.17
+22:32:15 [I] submission.csv записан (after_plan): 22449 строк, колонки ['id', 'site_eui'], mean=79.17
+22:32:15 [I] === добор времени, раунд 1 (Budget(elapsed=1200s, remaining=5100s))
+22:32:15 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+22:32:21 [I]   tune_29 fold 1/2: rmse=29.90378 (5s) rss=0.5GB avail=1.5GB
+22:32:25 [I]   tune_29 fold 2/2: rmse=30.28005 (4s) rss=0.4GB avail=1.5GB
+22:32:30 [I]   tune_29 refit на всём train: 300 итераций (6s)
+22:32:30 [I] tune_29: CV rmse=30.07607 (folds [29.9038, 30.2801]) за 15s
+22:32:30 [I] отклонено tune_29: 30.07607 не лучше 29.39322
+22:32:33 [I]   tune_30 fold 1/2: rmse=30.48699 (2s) rss=0.5GB avail=1.5GB
+22:32:36 [I]   tune_30 fold 2/2: rmse=30.89250 (3s) rss=0.4GB avail=1.5GB
+22:32:41 [I]   tune_30 refit на всём train: 99 итераций (5s)
+22:32:41 [I] tune_30: CV rmse=30.67271 (folds [30.487, 30.8925]) за 10s
+22:32:41 [I] отклонено tune_30: 30.67271 не лучше 29.39322
+22:32:43 [I]   tune_31 fold 1/2: rmse=30.95909 (2s) rss=0.5GB avail=1.4GB
+22:32:45 [I]   tune_31 fold 2/2: rmse=33.03807 (2s) rss=0.4GB avail=1.5GB
+22:32:48 [I]   tune_31 refit на всём train: 173 итераций (2s)
+22:32:48 [I] tune_31: CV rmse=31.92461 (folds [30.9591, 33.0381]) за 7s
+22:32:48 [I] отклонено tune_31: 31.92461 не лучше 29.39322
+22:32:51 [I]   tune_32 fold 1/2: rmse=29.78707 (3s) rss=0.5GB avail=1.5GB
+22:32:56 [I]   tune_32 fold 2/2: rmse=29.91233 (5s) rss=0.4GB avail=1.4GB
+22:33:03 [I]   tune_32 refit на всём train: 220 итераций (6s)
+22:33:03 [I] tune_32: CV rmse=29.84430 (folds [29.7871, 29.9123]) за 15s
+22:33:03 [I] отклонено tune_32: 29.84430 не лучше 29.39322
+22:33:08 [I]   tune_33 fold 1/2: rmse=29.83781 (5s) rss=0.5GB avail=1.3GB
+22:33:12 [I]   tune_33 fold 2/2: rmse=29.75271 (4s) rss=0.4GB avail=1.4GB
+22:33:16 [I]   tune_33 refit на всём train: 227 итераций (4s)
+22:33:16 [I] tune_33: CV rmse=29.79900 (folds [29.8378, 29.7527]) за 13s
+22:33:16 [I] отклонено tune_33: 29.79900 не лучше 29.39322
+22:33:24 [I]   tune_34 fold 1/2: rmse=29.84631 (9s) rss=0.5GB avail=1.6GB
+22:33:30 [I]   tune_34 fold 2/2: rmse=30.22300 (5s) rss=0.4GB avail=1.6GB
+22:33:35 [I]   tune_34 refit на всём train: 300 итераций (5s)
+22:33:35 [I] tune_34: CV rmse=30.01879 (folds [29.8463, 30.223]) за 19s
+22:33:35 [I] отклонено tune_34: 30.01879 не лучше 29.39322
+22:33:48 [I]   tune_35 fold 1/2: rmse=30.36575 (12s) rss=0.5GB avail=1.6GB
+22:33:59 [I]   tune_35 fold 2/2: rmse=33.91033 (11s) rss=0.4GB avail=1.6GB
+22:34:13 [I]   tune_35 refit на всём train: 1100 итераций (15s)
+22:34:13 [I] tune_35: CV rmse=32.03197 (folds [30.3657, 33.9103]) за 38s
+22:34:13 [I] отклонено tune_35: 32.03197 не лучше 29.39322
+22:34:17 [I]   tune_36 fold 1/2: rmse=29.93787 (3s) rss=0.5GB avail=1.5GB
+22:34:20 [I]   tune_36 fold 2/2: rmse=29.79396 (3s) rss=0.4GB avail=1.5GB
+22:34:25 [I]   tune_36 refit на всём train: 217 итераций (5s)
+22:34:25 [I] tune_36: CV rmse=29.87229 (folds [29.9379, 29.794]) за 12s
+22:34:25 [I] отклонено tune_36: 29.87229 не лучше 29.39322
+22:34:48 [I]   tune_37 fold 1/2: rmse=30.12352 (22s) rss=0.5GB avail=1.4GB
+22:34:58 [I]   tune_37 fold 2/2: rmse=30.44781 (10s) rss=0.4GB avail=1.5GB
+22:35:10 [I]   tune_37 refit на всём train: 356 итераций (12s)
+22:35:11 [I] tune_37: CV rmse=30.27194 (folds [30.1235, 30.4478]) за 45s
+22:35:11 [I] отклонено tune_37: 30.27194 не лучше 29.39322
+22:35:26 [I]   tune_38 fold 1/2: rmse=30.71674 (16s) rss=0.4GB avail=1.5GB
+22:35:34 [I]   tune_38 fold 2/2: rmse=34.60626 (8s) rss=0.4GB avail=1.5GB
+22:35:48 [I]   tune_38 refit на всём train: 661 итераций (14s)
+22:35:48 [I] tune_38: CV rmse=32.54938 (folds [30.7167, 34.6063]) за 37s
+22:35:48 [I] отклонено tune_38: 32.54938 не лучше 29.39322
+22:35:51 [I]   tune_39 fold 1/2: rmse=30.04966 (2s) rss=0.4GB avail=1.5GB
+22:35:52 [I]   tune_39 fold 2/2: rmse=30.64619 (1s) rss=0.4GB avail=1.5GB
+22:35:55 [I]   tune_39 refit на всём train: 186 итераций (2s)
+22:35:55 [I] tune_39: CV rmse=30.32333 (folds [30.0497, 30.6462]) за 6s
+22:35:55 [I] отклонено tune_39: 30.32333 не лучше 29.39322
+22:35:57 [I]   tune_40 fold 1/2: rmse=29.88192 (2s) rss=0.4GB avail=1.5GB
+22:35:59 [I]   tune_40 fold 2/2: rmse=29.70706 (2s) rss=0.4GB avail=1.5GB
+22:36:02 [I]   tune_40 refit на всём train: 280 итераций (3s)
+22:36:02 [I] tune_40: CV rmse=29.80225 (folds [29.8819, 29.7071]) за 8s
+22:36:02 [I] отклонено tune_40: 29.80225 не лучше 29.39322
+22:36:04 [I]   tune_41 fold 1/2: rmse=29.89487 (2s) rss=0.4GB avail=1.5GB
+22:36:05 [I]   tune_41 fold 2/2: rmse=30.65390 (1s) rss=0.4GB avail=1.5GB
+22:36:07 [I]   tune_41 refit на всём train: 79 итераций (1s)
+22:36:07 [I] tune_41: CV rmse=30.24361 (folds [29.8949, 30.6539]) за 4s
+22:36:07 [I] отклонено tune_41: 30.24361 не лучше 29.39322
+22:36:09 [I]   tune_42 fold 1/2: rmse=29.77387 (3s) rss=0.4GB avail=1.5GB
+22:36:12 [I]   tune_42 fold 2/2: rmse=30.08520 (2s) rss=0.4GB avail=1.5GB
+22:36:14 [I]   tune_42 refit на всём train: 293 итераций (3s)
+22:36:15 [I] tune_42: CV rmse=29.91634 (folds [29.7739, 30.0852]) за 8s
+22:36:15 [I] отклонено tune_42: 29.91634 не лучше 29.39322
+22:36:18 [I]   tune_43 fold 1/2: rmse=29.53418 (3s) rss=0.4GB avail=1.5GB
+22:36:22 [I]   tune_43 fold 2/2: rmse=29.67480 (4s) rss=0.4GB avail=1.5GB
+22:36:26 [I]   tune_43 refit на всём train: 366 итераций (4s)
+22:36:26 [I] tune_43: CV rmse=29.59844 (folds [29.5342, 29.6748]) за 11s
+22:36:26 [I] отклонено tune_43: 29.59844 не лучше 29.39322
+22:36:29 [I]   tune_44 fold 1/2: rmse=29.64395 (3s) rss=0.4GB avail=1.5GB
+22:36:32 [I]   tune_44 fold 2/2: rmse=29.79095 (3s) rss=0.4GB avail=1.5GB
+22:36:35 [I]   tune_44 refit на всём train: 289 итераций (3s)
+22:36:35 [I] tune_44: CV rmse=29.71112 (folds [29.6439, 29.7909]) за 9s
+22:36:35 [I] отклонено tune_44: 29.71112 не лучше 29.39322
+22:36:39 [I]   tune_45 fold 1/2: rmse=29.62118 (3s) rss=0.4GB avail=1.5GB
+22:36:42 [I]   tune_45 fold 2/2: rmse=29.81772 (4s) rss=0.4GB avail=1.5GB
+22:36:46 [I]   tune_45 refit на всём train: 338 итераций (4s)
+22:36:46 [I] tune_45: CV rmse=29.71103 (folds [29.6212, 29.8177]) за 11s
+22:36:46 [I] отклонено tune_45: 29.71103 не лучше 29.39322
+22:36:50 [I]   tune_46 fold 1/2: rmse=29.74843 (4s) rss=0.4GB avail=1.5GB
+22:36:54 [I]   tune_46 fold 2/2: rmse=29.86664 (4s) rss=0.4GB avail=1.5GB
+22:36:58 [I]   tune_46 refit на всём train: 409 итераций (4s)
+22:36:58 [I] tune_46: CV rmse=29.80243 (folds [29.7484, 29.8666]) за 12s
+22:36:58 [I] отклонено tune_46: 29.80243 не лучше 29.39322
+22:37:00 [I]   tune_47 fold 1/2: rmse=30.29108 (2s) rss=0.4GB avail=1.5GB
+22:37:02 [I]   tune_47 fold 2/2: rmse=30.72778 (2s) rss=0.4GB avail=1.5GB
+22:37:04 [I]   tune_47 refit на всём train: 188 итераций (2s)
+22:37:04 [I] tune_47: CV rmse=30.49114 (folds [30.2911, 30.7278]) за 6s
+22:37:04 [I] отклонено tune_47: 30.49114 не лучше 29.39322
+22:37:10 [I]   tune_48 fold 1/2: rmse=29.49874 (5s) rss=0.4GB avail=1.5GB
+22:37:14 [I]   tune_48 fold 2/2: rmse=29.83146 (4s) rss=0.4GB avail=1.5GB
+22:37:19 [I]   tune_48 refit на всём train: 393 итераций (6s)
+22:37:19 [I] tune_48: CV rmse=29.65104 (folds [29.4987, 29.8315]) за 15s
+22:37:19 [I] отклонено tune_48: 29.65104 не лучше 29.39322
+22:37:20 [I] тюнинг lgb завершён: 48 проб, лучший 29.393219402930566
+22:37:24 [I]   seed_lgb_101 fold 1/2: rmse=29.68910 (4s) rss=0.4GB avail=1.4GB
+22:37:28 [I]   seed_lgb_101 fold 2/2: rmse=30.02608 (4s) rss=0.4GB avail=1.4GB
+22:37:33 [I]   seed_lgb_101 refit на всём train: 281 итераций (5s)
+22:37:33 [I] seed_lgb_101: CV rmse=29.84334 (folds [29.6891, 30.0261]) за 13s
+22:37:33 [I] отклонено seed_lgb_101: 29.84334 не лучше 29.39322
+22:37:41 [I]   seed_xgb_101 fold 1/2: rmse=30.05613 (8s) rss=0.4GB avail=1.8GB
+22:37:49 [I]   seed_xgb_101 fold 2/2: rmse=30.48446 (8s) rss=0.4GB avail=1.9GB
+22:37:56 [I]   seed_xgb_101 refit на всём train: 116 итераций (7s)
+22:37:56 [I] seed_xgb_101: CV rmse=30.25234 (folds [30.0561, 30.4845]) за 23s
+22:37:56 [I] отклонено seed_xgb_101: 30.25234 не лучше 29.39322
+22:37:57 [I] бленд: {'tune_43': 0.29, 'tune_48': 0.05, 'tune_23': 0.05, 'seed_lgb_2024': 0.14, 'tune_45': 0.1, 'xgboost': 0.38} -> rmse=29.36292 (лучший одиночный 29.59844)
+22:37:57 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.48
+22:37:57 [I] === добор времени, раунд 2 (Budget(elapsed=1542s, remaining=4758s))
+22:37:57 [I] === тюнинг XGBoost (продолжение): бюджет 300s, ~60s на пробу
+22:38:05 [I]   xtune_2 fold 1/2: rmse=30.09551 (8s) rss=0.4GB avail=1.9GB
+22:38:13 [I]   xtune_2 fold 2/2: rmse=29.92135 (8s) rss=0.4GB avail=1.8GB
+22:38:20 [I]   xtune_2 refit на всём train: 126 итераций (7s)
+22:38:20 [I] xtune_2: CV rmse=30.01616 (folds [30.0955, 29.9214]) за 23s
+22:38:20 [I] отклонено xtune_2: 30.01616 не лучше 29.36292
+22:38:28 [I]   xtune_3 fold 1/2: rmse=30.18654 (8s) rss=0.4GB avail=2.0GB
+22:38:33 [I]   xtune_3 fold 2/2: rmse=30.39996 (5s) rss=0.4GB avail=2.0GB
+22:38:41 [I]   xtune_3 refit на всём train: 160 итераций (7s)
+22:38:41 [I] xtune_3: CV rmse=30.28411 (folds [30.1865, 30.4]) за 21s
+22:38:41 [I] отклонено xtune_3: 30.28411 не лучше 29.36292
+22:38:47 [I]   xtune_4 fold 1/2: rmse=30.00818 (7s) rss=0.4GB avail=2.0GB
+22:38:51 [I]   xtune_4 fold 2/2: rmse=30.93577 (4s) rss=0.4GB avail=2.0GB
+22:38:55 [I]   xtune_4 refit на всём train: 101 итераций (3s)
+22:38:55 [I] xtune_4: CV rmse=30.43498 (folds [30.0082, 30.9358]) за 14s
+22:38:55 [I] отклонено xtune_4: 30.43498 не лучше 29.36292
+22:39:03 [I]   xtune_5 fold 1/2: rmse=29.35124 (8s) rss=0.4GB avail=2.0GB
+22:39:09 [I]   xtune_5 fold 2/2: rmse=29.78213 (6s) rss=0.4GB avail=2.0GB
+22:39:15 [I]   xtune_5 refit на всём train: 236 итераций (7s)
+22:39:15 [I] xtune_5: CV rmse=29.54865 (folds [29.3512, 29.7821]) за 20s
+22:39:15 [I] отклонено xtune_5: 29.54865 не лучше 29.36292
+22:39:25 [I]   xtune_6 fold 1/2: rmse=29.45961 (10s) rss=0.4GB avail=2.0GB
+22:39:35 [I]   xtune_6 fold 2/2: rmse=29.50720 (10s) rss=0.4GB avail=2.0GB
+22:39:48 [I]   xtune_6 refit на всём train: 523 итераций (13s)
+22:39:48 [I] xtune_6: CV rmse=29.48134 (folds [29.4596, 29.5072]) за 33s
+22:39:48 [I] отклонено xtune_6: 29.48134 не лучше 29.36292
+22:40:02 [I]   xtune_7 fold 1/2: rmse=29.54892 (13s) rss=0.4GB avail=2.0GB
+22:40:10 [I]   xtune_7 fold 2/2: rmse=30.46571 (9s) rss=0.4GB avail=2.0GB
+22:40:24 [I]   xtune_7 refit на всём train: 503 итераций (14s)
+22:40:24 [I] xtune_7: CV rmse=29.97076 (folds [29.5489, 30.4657]) за 35s
+22:40:24 [I] отклонено xtune_7: 29.97076 не лучше 29.36292
+22:40:30 [I]   xtune_8 fold 1/2: rmse=30.13724 (6s) rss=0.4GB avail=2.0GB
+22:40:34 [I]   xtune_8 fold 2/2: rmse=29.74815 (4s) rss=0.4GB avail=2.0GB
+22:40:38 [I]   xtune_8 refit на всём train: 114 итераций (4s)
+22:40:38 [I] xtune_8: CV rmse=29.96031 (folds [30.1372, 29.7482]) за 14s
+22:40:38 [I] отклонено xtune_8: 29.96031 не лучше 29.36292
+22:40:43 [I]   xtune_9 fold 1/2: rmse=30.06858 (4s) rss=0.4GB avail=2.0GB
+22:40:47 [I]   xtune_9 fold 2/2: rmse=29.76410 (4s) rss=0.4GB avail=2.0GB
+22:40:51 [I]   xtune_9 refit на всём train: 118 итераций (4s)
+22:40:51 [I] xtune_9: CV rmse=29.93002 (folds [30.0686, 29.7641]) за 12s
+22:40:51 [I] отклонено xtune_9: 29.93002 не лучше 29.36292
+22:41:12 [I]   xtune_10 fold 1/2: rmse=30.53935 (21s) rss=0.4GB avail=2.0GB
+22:41:18 [I]   xtune_10 fold 2/2: rmse=32.92355 (6s) rss=0.4GB avail=2.0GB
+22:41:39 [I]   xtune_10 refit на всём train: 350 итераций (21s)
+22:41:39 [I] xtune_10: CV rmse=31.64964 (folds [30.5394, 32.9236]) за 49s
+22:41:39 [I] отклонено xtune_10: 31.64964 не лучше 29.36292
+22:41:53 [I]   xtune_11 fold 1/2: rmse=29.29953 (13s) rss=0.4GB avail=2.0GB
+22:42:02 [I]   xtune_11 fold 2/2: rmse=29.72113 (9s) rss=0.4GB avail=1.8GB
+22:42:21 [I]   xtune_11 refit на всём train: 353 итераций (19s)
+22:42:21 [I] xtune_11: CV rmse=29.49267 (folds [29.2995, 29.7211]) за 41s
+22:42:21 [I] отклонено xtune_11: 29.49267 не лучше 29.36292
+22:42:26 [I]   xtune_12 fold 1/2: rmse=29.79312 (5s) rss=0.4GB avail=1.8GB
+22:42:31 [I]   xtune_12 fold 2/2: rmse=30.16023 (4s) rss=0.4GB avail=1.8GB
+22:42:34 [I]   xtune_12 refit на всём train: 115 итераций (3s)
+22:42:34 [I] xtune_12: CV rmse=29.96120 (folds [29.7931, 30.1602]) за 13s
+22:42:34 [I] отклонено xtune_12: 29.96120 не лучше 29.36292
+22:42:45 [I]   xtune_13 fold 1/2: rmse=29.28002 (11s) rss=0.4GB avail=1.8GB
+22:42:54 [I]   xtune_13 fold 2/2: rmse=30.22298 (8s) rss=0.4GB avail=1.9GB
+22:43:07 [I]   xtune_13 refit на всём train: 332 итераций (14s)
+22:43:07 [I] xtune_13: CV rmse=29.71404 (folds [29.28, 30.223]) за 33s
+22:43:07 [I] отклонено xtune_13: 29.71404 не лучше 29.36292
+22:43:08 [I] тюнинг xgb завершён: 13 проб, лучший 29.36292233097516
+22:43:11 [I]   seed_lgb_102 fold 1/2: rmse=29.66932 (3s) rss=0.4GB avail=1.9GB
+22:43:15 [I]   seed_lgb_102 fold 2/2: rmse=29.68133 (4s) rss=0.4GB avail=1.9GB
+22:43:19 [I]   seed_lgb_102 refit на всём train: 342 итераций (5s)
+22:43:19 [I] seed_lgb_102: CV rmse=29.67480 (folds [29.6693, 29.6813]) за 12s
+22:43:19 [I] отклонено seed_lgb_102: 29.67480 не лучше 29.36292
+22:43:19 [I] усреднение по сидам ['tune_43', 'seed_lgb_102']: 29.53886
+22:43:31 [I]   seed_xgb_102 fold 1/2: rmse=29.48971 (12s) rss=0.4GB avail=1.9GB
+22:43:42 [I]   seed_xgb_102 fold 2/2: rmse=29.91980 (11s) rss=0.4GB avail=2.0GB
+22:43:54 [I]   seed_xgb_102 refit на всём train: 425 итераций (12s)
+22:43:54 [I] seed_xgb_102: CV rmse=29.68675 (folds [29.4897, 29.9198]) за 35s
+22:43:54 [I] отклонено seed_xgb_102: 29.68675 не лучше 29.36292
+22:43:54 [I] усреднение по сидам ['xtune_6', 'seed_xgb_102']: 29.53646
+22:43:57 [I] бленд: {'xtune_6': 0.24, 'xtune_11': 0.4, 'seed_avg_lgb': 0.08, 'tune_43': 0.2, 'seed_lgb_2024': 0.08} -> rmse=29.21667 (лучший одиночный 29.48134)
+22:43:58 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.29
+22:43:58 [I] === добор времени, раунд 3 (Budget(elapsed=1903s, remaining=4397s))
+22:43:58 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+22:44:15 [I]   tune_49 fold 1/2: rmse=29.55263 (16s) rss=0.4GB avail=1.9GB
+22:44:22 [I]   tune_49 fold 2/2: rmse=29.82873 (7s) rss=0.4GB avail=1.9GB
+22:44:27 [I]   tune_49 refit на всём train: 381 итераций (5s)
+22:44:27 [I] tune_49: CV rmse=29.67894 (folds [29.5526, 29.8287]) за 29s
+22:44:27 [I] отклонено tune_49: 29.67894 не лучше 29.21667
+22:44:35 [I]   tune_50 fold 1/2: rmse=29.61609 (8s) rss=0.4GB avail=2.0GB
+22:44:39 [I]   tune_50 fold 2/2: rmse=30.12254 (4s) rss=0.4GB avail=2.0GB
+22:44:44 [I]   tune_50 refit на всём train: 392 итераций (4s)
+22:44:44 [I] tune_50: CV rmse=29.84827 (folds [29.6161, 30.1225]) за 16s
+22:44:44 [I] отклонено tune_50: 29.84827 не лучше 29.21667
+22:44:48 [I]   tune_51 fold 1/2: rmse=29.91098 (4s) rss=0.4GB avail=2.0GB
+22:44:51 [I]   tune_51 fold 2/2: rmse=30.00372 (3s) rss=0.4GB avail=2.0GB
+22:44:55 [I]   tune_51 refit на всём train: 316 итераций (4s)
+22:44:55 [I] tune_51: CV rmse=29.95334 (folds [29.911, 30.0037]) за 11s
+22:44:55 [I] отклонено tune_51: 29.95334 не лучше 29.21667
+22:45:00 [I]   tune_52 fold 1/2: rmse=29.50789 (5s) rss=0.4GB avail=2.0GB
+22:45:04 [I]   tune_52 fold 2/2: rmse=30.01214 (4s) rss=0.4GB avail=1.9GB
+22:45:08 [I]   tune_52 refit на всём train: 370 итераций (5s)
+22:45:08 [I] tune_52: CV rmse=29.73906 (folds [29.5079, 30.0121]) за 13s
+22:45:08 [I] отклонено tune_52: 29.73906 не лучше 29.21667
+22:45:14 [I]   tune_53 fold 1/2: rmse=29.98339 (5s) rss=0.4GB avail=2.0GB
+22:45:18 [I]   tune_53 fold 2/2: rmse=29.66804 (4s) rss=0.4GB avail=1.9GB
+22:45:26 [I]   tune_53 refit на всём train: 285 итераций (8s)
+22:45:26 [I] tune_53: CV rmse=29.83990 (folds [29.9834, 29.668]) за 17s
+22:45:26 [I] отклонено tune_53: 29.83990 не лучше 29.21667
+22:45:34 [I]   tune_54 fold 1/2: rmse=29.94473 (8s) rss=0.4GB avail=1.9GB
+22:45:44 [I]   tune_54 fold 2/2: rmse=30.23948 (10s) rss=0.4GB avail=1.8GB
+22:45:48 [I]   tune_54 refit на всём train: 429 итераций (4s)
+22:45:48 [I] tune_54: CV rmse=30.07959 (folds [29.9447, 30.2395]) за 22s
+22:45:48 [I] отклонено tune_54: 30.07959 не лучше 29.21667
+22:45:53 [I]   tune_55 fold 1/2: rmse=29.55136 (5s) rss=0.4GB avail=1.8GB
+22:45:56 [I]   tune_55 fold 2/2: rmse=29.88999 (2s) rss=0.4GB avail=1.8GB
+22:46:04 [I]   tune_55 refit на всём train: 362 итераций (8s)
+22:46:04 [I] tune_55: CV rmse=29.70637 (folds [29.5514, 29.89]) за 16s
+22:46:04 [I] отклонено tune_55: 29.70637 не лучше 29.21667
+22:46:09 [I]   tune_56 fold 1/2: rmse=29.48049 (4s) rss=0.4GB avail=1.9GB
+22:46:21 [I]   tune_56 fold 2/2: rmse=29.77892 (12s) rss=0.4GB avail=1.8GB
+22:46:27 [I]   tune_56 refit на всём train: 403 итераций (6s)
+22:46:27 [I] tune_56: CV rmse=29.61705 (folds [29.4805, 29.7789]) за 22s
+22:46:27 [I] отклонено tune_56: 29.61705 не лучше 29.21667
+22:46:44 [I]   tune_57 fold 1/2: rmse=29.46299 (17s) rss=0.4GB avail=1.8GB
+22:46:53 [I]   tune_57 fold 2/2: rmse=29.80487 (9s) rss=0.4GB avail=1.8GB
+22:46:59 [I]   tune_57 refit на всём train: 367 итераций (6s)
+22:46:59 [I] tune_57: CV rmse=29.61949 (folds [29.463, 29.8049]) за 32s
+22:46:59 [I] отклонено tune_57: 29.61949 не лучше 29.21667
+22:47:05 [I]   tune_58 fold 1/2: rmse=29.57305 (6s) rss=0.4GB avail=1.8GB
+22:47:10 [I]   tune_58 fold 2/2: rmse=29.85929 (5s) rss=0.4GB avail=1.8GB
+22:47:15 [I]   tune_58 refit на всём train: 321 итераций (5s)
+22:47:15 [I] tune_58: CV rmse=29.70401 (folds [29.573, 29.8593]) за 16s
+22:47:15 [I] отклонено tune_58: 29.70401 не лучше 29.21667
+22:47:25 [I]   tune_59 fold 1/2: rmse=29.60912 (9s) rss=0.4GB avail=1.8GB
+22:47:32 [I]   tune_59 fold 2/2: rmse=29.95791 (7s) rss=0.4GB avail=1.8GB
+22:47:39 [I]   tune_59 refit на всём train: 324 итераций (7s)
+22:47:39 [I] tune_59: CV rmse=29.76879 (folds [29.6091, 29.9579]) за 24s
+22:47:39 [I] отклонено tune_59: 29.76879 не лучше 29.21667
+22:47:50 [I]   tune_60 fold 1/2: rmse=29.85845 (10s) rss=0.4GB avail=1.8GB
+22:48:16 [I]   tune_60 fold 2/2: rmse=30.60164 (26s) rss=0.4GB avail=1.8GB
+22:48:24 [I]   tune_60 refit на всём train: 419 итераций (8s)
+22:48:24 [I] tune_60: CV rmse=30.19987 (folds [29.8585, 30.6016]) за 45s
+22:48:24 [I] отклонено tune_60: 30.19987 не лучше 29.21667
+22:48:31 [I]   tune_61 fold 1/2: rmse=29.60280 (7s) rss=0.4GB avail=2.0GB
+22:48:36 [I]   tune_61 fold 2/2: rmse=30.07467 (5s) rss=0.4GB avail=2.0GB
+22:48:43 [I]   tune_61 refit на всём train: 278 итераций (7s)
+22:48:43 [I] tune_61: CV rmse=29.81905 (folds [29.6028, 30.0747]) за 19s
+22:48:43 [I] отклонено tune_61: 29.81905 не лучше 29.21667
+22:48:52 [I]   tune_62 fold 1/2: rmse=29.45815 (8s) rss=0.4GB avail=2.0GB
+22:48:57 [I]   tune_62 fold 2/2: rmse=29.90923 (5s) rss=0.4GB avail=2.0GB
+22:49:05 [I]   tune_62 refit на всём train: 349 итераций (7s)
+22:49:05 [I] tune_62: CV rmse=29.66484 (folds [29.4581, 29.9092]) за 21s
+22:49:05 [I] отклонено tune_62: 29.66484 не лучше 29.21667
+22:49:05 [I] тюнинг lgb завершён: 62 проб, лучший 29.216673899184894
+22:49:08 [I]   seed_lgb_103 fold 1/2: rmse=29.88142 (4s) rss=0.4GB avail=2.0GB
+22:49:11 [I]   seed_lgb_103 fold 2/2: rmse=30.06195 (3s) rss=0.4GB avail=2.0GB
+22:49:14 [I]   seed_lgb_103 refit на всём train: 219 итераций (3s)
+22:49:14 [I] seed_lgb_103: CV rmse=29.96393 (folds [29.8814, 30.0619]) за 10s
+22:49:14 [I] отклонено seed_lgb_103: 29.96393 не лучше 29.21667
+22:49:14 [I] усреднение по сидам ['tune_43', 'seed_lgb_102']: 29.53886
+22:49:25 [I]   seed_xgb_103 fold 1/2: rmse=29.62158 (11s) rss=0.4GB avail=2.0GB
+22:49:42 [I]   seed_xgb_103 fold 2/2: rmse=29.89356 (16s) rss=0.4GB avail=2.0GB
+22:50:05 [I]   seed_xgb_103 refit на всём train: 458 итераций (23s)
+22:50:05 [I] seed_xgb_103: CV rmse=29.74600 (folds [29.6216, 29.8936]) за 50s
+22:50:05 [I] отклонено seed_xgb_103: 29.74600 не лучше 29.21667
+22:50:05 [I] усреднение по сидам ['xtune_6', 'seed_xgb_102']: 29.53646
+22:50:06 [I] бленд: {'xtune_6': 0.29, 'xtune_11': 0.36, 'seed_avg_lgb': 0.04, 'tune_43': 0.21, 'tune_56': 0.04, 'tune_57': 0.04, 'seed_lgb_2024': 0.04} -> rmse=29.21581 (лучший одиночный 29.48134)
+22:50:06 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.26
+22:50:06 [I] === добор времени, раунд 4 (Budget(elapsed=2271s, remaining=4029s))
+22:50:06 [I] === тюнинг XGBoost (продолжение): бюджет 300s, ~60s на пробу
+22:50:19 [I]   xtune_13 fold 1/2: rmse=29.25188 (13s) rss=0.4GB avail=1.7GB
+22:50:25 [I]   xtune_13 fold 2/2: rmse=29.95068 (6s) rss=0.4GB avail=1.7GB
+22:50:34 [I]   xtune_13 refit на всём train: 287 итераций (9s)
+22:50:34 [I] xtune_13: CV rmse=29.57282 (folds [29.2519, 29.9507]) за 27s
+22:50:34 [I] отклонено xtune_13: 29.57282 не лучше 29.21581
+22:50:46 [I]   xtune_14 fold 1/2: rmse=29.37693 (12s) rss=0.4GB avail=1.7GB
+22:50:59 [I]   xtune_14 fold 2/2: rmse=30.12861 (12s) rss=0.4GB avail=1.7GB
+22:51:08 [I]   xtune_14 refit на всём train: 435 итераций (10s)
+22:51:08 [I] xtune_14: CV rmse=29.72231 (folds [29.3769, 30.1286]) за 34s
+22:51:08 [I] отклонено xtune_14: 29.72231 не лучше 29.21581
+22:51:17 [I]   xtune_15 fold 1/2: rmse=29.54153 (9s) rss=0.4GB avail=1.8GB
+22:51:27 [I]   xtune_15 fold 2/2: rmse=29.79379 (10s) rss=0.4GB avail=1.8GB
+22:51:35 [I]   xtune_15 refit на всём train: 163 итераций (8s)
+22:51:35 [I] xtune_15: CV rmse=29.65691 (folds [29.5415, 29.7938]) за 27s
+22:51:35 [I] отклонено xtune_15: 29.65691 не лучше 29.21581
+22:51:52 [I]   xtune_16 fold 1/2: rmse=29.47085 (17s) rss=0.4GB avail=1.7GB
+22:52:02 [I]   xtune_16 fold 2/2: rmse=30.00355 (10s) rss=0.4GB avail=1.8GB
+22:52:13 [I]   xtune_16 refit на всём train: 315 итераций (11s)
+22:52:13 [I] xtune_16: CV rmse=29.71512 (folds [29.4708, 30.0035]) за 37s
+22:52:13 [I] отклонено xtune_16: 29.71512 не лучше 29.21581
+22:52:28 [I]   xtune_17 fold 1/2: rmse=29.76076 (15s) rss=0.4GB avail=1.7GB
+22:52:35 [I]   xtune_17 fold 2/2: rmse=29.96666 (8s) rss=0.4GB avail=1.7GB
+22:52:45 [I]   xtune_17 refit на всём train: 192 итераций (10s)
+22:52:45 [I] xtune_17: CV rmse=29.85489 (folds [29.7608, 29.9667]) за 32s
+22:52:45 [I] отклонено xtune_17: 29.85489 не лучше 29.21581
+22:52:56 [I]   xtune_18 fold 1/2: rmse=29.35436 (11s) rss=0.4GB avail=1.8GB
+22:53:08 [I]   xtune_18 fold 2/2: rmse=30.52722 (12s) rss=0.4GB avail=1.7GB
+22:53:17 [I]   xtune_18 refit на всём train: 255 итераций (9s)
+22:53:17 [I] xtune_18: CV rmse=29.89529 (folds [29.3544, 30.5272]) за 32s
+22:53:17 [I] отклонено xtune_18: 29.89529 не лучше 29.21581
+22:53:25 [I]   xtune_19 fold 1/2: rmse=29.55914 (7s) rss=0.4GB avail=1.7GB
+22:53:32 [I]   xtune_19 fold 2/2: rmse=30.20493 (8s) rss=0.4GB avail=1.8GB
+22:53:38 [I]   xtune_19 refit на всём train: 153 итераций (6s)
+22:53:38 [I] xtune_19: CV rmse=29.85557 (folds [29.5591, 30.2049]) за 21s
+22:53:38 [I] отклонено xtune_19: 29.85557 не лучше 29.21581
+22:53:50 [I]   xtune_20 fold 1/2: rmse=29.73852 (12s) rss=0.4GB avail=1.7GB
+22:54:02 [I]   xtune_20 fold 2/2: rmse=29.79951 (12s) rss=0.4GB avail=1.7GB
+22:54:14 [I]   xtune_20 refit на всём train: 455 итераций (12s)
+22:54:14 [I] xtune_20: CV rmse=29.76637 (folds [29.7385, 29.7995]) за 36s
+22:54:14 [I] отклонено xtune_20: 29.76637 не лучше 29.21581
+22:54:21 [I]   xtune_21 fold 1/2: rmse=30.05119 (6s) rss=0.4GB avail=1.7GB
+22:54:32 [I]   xtune_21 fold 2/2: rmse=29.74742 (11s) rss=0.4GB avail=1.7GB
+22:54:40 [I]   xtune_21 refit на всём train: 141 итераций (8s)
+22:54:40 [I] xtune_21: CV rmse=29.91295 (folds [30.0512, 29.7474]) за 25s
+22:54:40 [I] отклонено xtune_21: 29.91295 не лучше 29.21581
+22:54:50 [I]   xtune_22 fold 1/2: rmse=29.30298 (10s) rss=0.4GB avail=1.7GB
+22:54:56 [I]   xtune_22 fold 2/2: rmse=29.59989 (6s) rss=0.4GB avail=1.7GB
+22:55:05 [I]   xtune_22 refit на всём train: 236 итераций (9s)
+22:55:05 [I] xtune_22: CV rmse=29.43884 (folds [29.303, 29.5999]) за 25s
+22:55:05 [I] отклонено xtune_22: 29.43884 не лучше 29.21581
+22:55:15 [I]   xtune_23 fold 1/2: rmse=29.48264 (9s) rss=0.4GB avail=1.8GB
+22:55:22 [I]   xtune_23 fold 2/2: rmse=29.49121 (7s) rss=0.4GB avail=1.7GB
+22:55:32 [I]   xtune_23 refit на всём train: 267 итераций (10s)
+22:55:32 [I] xtune_23: CV rmse=29.48655 (folds [29.4826, 29.4912]) за 27s
+22:55:32 [I] отклонено xtune_23: 29.48655 не лучше 29.21581
+22:55:32 [I] тюнинг xgb завершён: 23 проб, лучший 29.215805559716298
+22:55:37 [I]   seed_lgb_104 fold 1/2: rmse=29.97565 (5s) rss=0.4GB avail=1.7GB
+22:55:41 [I]   seed_lgb_104 fold 2/2: rmse=29.97199 (4s) rss=0.4GB avail=1.8GB
+22:55:45 [I]   seed_lgb_104 refit на всём train: 239 итераций (4s)
+22:55:45 [I] seed_lgb_104: CV rmse=29.97398 (folds [29.9756, 29.972]) за 13s
+22:55:45 [I] отклонено seed_lgb_104: 29.97398 не лучше 29.21581
+22:55:45 [I] усреднение по сидам ['tune_43', 'seed_lgb_102']: 29.53886
+22:55:52 [I]   seed_xgb_104 fold 1/2: rmse=29.24941 (7s) rss=0.4GB avail=1.7GB
+22:55:58 [I]   seed_xgb_104 fold 2/2: rmse=29.93762 (6s) rss=0.4GB avail=1.7GB
+22:56:07 [I]   seed_xgb_104 refit на всём train: 223 итераций (9s)
+22:56:07 [I] seed_xgb_104: CV rmse=29.56545 (folds [29.2494, 29.9376]) за 22s
+22:56:07 [I] отклонено seed_xgb_104: 29.56545 не лучше 29.21581
+22:56:07 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104']: 29.44107
+22:56:08 [I] бленд: {'xtune_22': 0.13, 'xtune_6': 0.2, 'xtune_11': 0.33, 'tune_43': 0.27, 'tune_57': 0.07} -> rmse=29.21053 (лучший одиночный 29.43884)
+22:56:08 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.22
+22:56:08 [I] === добор времени, раунд 5 (Budget(elapsed=2633s, remaining=3667s))
+22:56:08 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+22:56:21 [I]   tune_63 fold 1/2: rmse=29.66990 (13s) rss=0.4GB avail=1.7GB
+22:56:30 [I]   tune_63 fold 2/2: rmse=30.03143 (8s) rss=0.4GB avail=1.8GB
+22:56:39 [I]   tune_63 refit на всём train: 418 итераций (9s)
+22:56:39 [I] tune_63: CV rmse=29.83542 (folds [29.6699, 30.0314]) за 30s
+22:56:39 [I] отклонено tune_63: 29.83542 не лучше 29.21053
+22:56:50 [I]   tune_64 fold 1/2: rmse=29.51431 (12s) rss=0.4GB avail=1.9GB
+22:56:59 [I]   tune_64 fold 2/2: rmse=29.85309 (9s) rss=0.4GB avail=1.9GB
+22:57:13 [I]   tune_64 refit на всём train: 317 итераций (14s)
+22:57:13 [I] tune_64: CV rmse=29.66939 (folds [29.5143, 29.8531]) за 34s
+22:57:13 [I] отклонено tune_64: 29.66939 не лучше 29.21053
+22:57:23 [I]   tune_65 fold 1/2: rmse=29.92685 (10s) rss=0.4GB avail=1.9GB
+22:57:31 [I]   tune_65 fold 2/2: rmse=29.76970 (8s) rss=0.4GB avail=2.0GB
+22:57:39 [I]   tune_65 refit на всём train: 353 итераций (8s)
+22:57:39 [I] tune_65: CV rmse=29.85524 (folds [29.9268, 29.7697]) за 26s
+22:57:39 [I] отклонено tune_65: 29.85524 не лучше 29.21053
+22:57:47 [I]   tune_66 fold 1/2: rmse=29.76623 (7s) rss=0.4GB avail=2.1GB
+22:57:52 [I]   tune_66 fold 2/2: rmse=29.78069 (6s) rss=0.4GB avail=2.1GB
+22:57:58 [I]   tune_66 refit на всём train: 302 итераций (6s)
+22:57:58 [I] tune_66: CV rmse=29.77283 (folds [29.7662, 29.7807]) за 18s
+22:57:58 [I] отклонено tune_66: 29.77283 не лучше 29.21053
+22:58:09 [I]   tune_67 fold 1/2: rmse=29.85178 (10s) rss=0.4GB avail=2.3GB
+22:58:16 [I]   tune_67 fold 2/2: rmse=30.05631 (8s) rss=0.4GB avail=2.4GB
+22:58:23 [I]   tune_67 refit на всём train: 265 итераций (6s)
+22:58:23 [I] tune_67: CV rmse=29.94529 (folds [29.8518, 30.0563]) за 25s
+22:58:23 [I] отклонено tune_67: 29.94529 не лучше 29.21053
+22:58:25 [I]   tune_68 fold 1/2: rmse=30.10338 (2s) rss=0.4GB avail=2.5GB
+22:58:28 [I]   tune_68 fold 2/2: rmse=30.02598 (3s) rss=0.4GB avail=2.5GB
+22:58:32 [I]   tune_68 refit на всём train: 271 итераций (4s)
+22:58:32 [I] tune_68: CV rmse=30.06809 (folds [30.1034, 30.026]) за 9s
+22:58:32 [I] отклонено tune_68: 30.06809 не лучше 29.21053
+22:58:38 [I]   tune_69 fold 1/2: rmse=30.20334 (6s) rss=0.4GB avail=2.5GB
+22:58:42 [I]   tune_69 fold 2/2: rmse=31.78980 (3s) rss=0.4GB avail=2.5GB
+22:58:46 [I]   tune_69 refit на всём train: 275 итераций (4s)
+22:58:46 [I] tune_69: CV rmse=30.93740 (folds [30.2033, 31.7898]) за 14s
+22:58:46 [I] отклонено tune_69: 30.93740 не лучше 29.21053
+22:58:57 [I]   tune_70 fold 1/2: rmse=29.73887 (10s) rss=0.4GB avail=2.3GB
+22:59:07 [I]   tune_70 fold 2/2: rmse=29.91531 (10s) rss=0.4GB avail=1.6GB
+22:59:16 [I]   tune_70 refit на всём train: 318 итераций (9s)
+22:59:16 [I] tune_70: CV rmse=29.81952 (folds [29.7389, 29.9153]) за 30s
+22:59:16 [I] отклонено tune_70: 29.81952 не лучше 29.21053
+22:59:30 [I]   tune_71 fold 1/2: rmse=30.58099 (14s) rss=0.4GB avail=1.9GB
+22:59:37 [I]   tune_71 fold 2/2: rmse=32.96981 (8s) rss=0.4GB avail=1.8GB
+22:59:46 [I]   tune_71 refit на всём train: 384 итераций (8s)
+22:59:46 [I] tune_71: CV rmse=31.69344 (folds [30.581, 32.9698]) за 30s
+22:59:46 [I] отклонено tune_71: 31.69344 не лучше 29.21053
+22:59:53 [I]   tune_72 fold 1/2: rmse=29.60454 (7s) rss=0.4GB avail=1.8GB
+22:59:57 [I]   tune_72 fold 2/2: rmse=29.92887 (4s) rss=0.4GB avail=1.7GB
+23:00:03 [I]   tune_72 refit на всём train: 339 итераций (6s)
+23:00:03 [I] tune_72: CV rmse=29.75298 (folds [29.6045, 29.9289]) за 17s
+23:00:03 [I] отклонено tune_72: 29.75298 не лучше 29.21053
+23:00:12 [I]   tune_73 fold 1/2: rmse=29.32928 (9s) rss=0.4GB avail=1.7GB
+23:00:17 [I]   tune_73 fold 2/2: rmse=29.90573 (5s) rss=0.4GB avail=1.6GB
+23:00:24 [I]   tune_73 refit на всём train: 333 итераций (7s)
+23:00:24 [I] tune_73: CV rmse=29.59373 (folds [29.3293, 29.9057]) за 21s
+23:00:24 [I] отклонено tune_73: 29.59373 не лучше 29.21053
+23:00:31 [I]   tune_74 fold 1/2: rmse=29.58111 (7s) rss=0.4GB avail=1.7GB
+23:00:39 [I]   tune_74 fold 2/2: rmse=29.84077 (7s) rss=0.4GB avail=1.4GB
+23:00:55 [I]   tune_74 refit на всём train: 325 итераций (17s)
+23:00:55 [I] tune_74: CV rmse=29.69988 (folds [29.5811, 29.8408]) за 31s
+23:00:55 [I] отклонено tune_74: 29.69988 не лучше 29.21053
+23:01:16 [I]   tune_75 fold 1/2: rmse=30.08335 (21s) rss=0.4GB avail=1.4GB
+23:01:16 [W] таймаут эксперимента tune_75: tune_75: прогноз времени превышает лимит после 1 фолдов
+23:01:16 [I] тюнинг lgb завершён: 75 проб, лучший 29.210531448376564
+23:01:37 [I]   seed_lgb_105 fold 1/2: rmse=29.67451 (21s) rss=0.4GB avail=1.4GB
+23:01:58 [I]   seed_lgb_105 fold 2/2: rmse=29.53565 (21s) rss=0.4GB avail=1.3GB
+23:02:20 [I]   seed_lgb_105 refit на всём train: 312 итераций (22s)
+23:02:20 [I] seed_lgb_105: CV rmse=29.61123 (folds [29.6745, 29.5357]) за 64s
+23:02:20 [I] отклонено seed_lgb_105: 29.61123 не лучше 29.21053
+23:02:20 [I] усреднение по сидам ['tune_73', 'seed_lgb_105']: 29.49809
+23:02:28 [I]   seed_xgb_105 fold 1/2: rmse=29.24959 (8s) rss=0.4GB avail=1.3GB
+23:02:38 [I]   seed_xgb_105 fold 2/2: rmse=29.60795 (10s) rss=0.4GB avail=1.3GB
+23:02:46 [I]   seed_xgb_105 refit на всём train: 260 итераций (8s)
+23:02:46 [I] seed_xgb_105: CV rmse=29.41366 (folds [29.2496, 29.608]) за 26s
+23:02:46 [I] отклонено seed_xgb_105: 29.41366 не лучше 29.21053
+23:02:46 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105']: 29.39672
+23:02:47 [I] бленд: {'seed_xgb_105': 0.03, 'xtune_22': 0.11, 'xtune_6': 0.17, 'xtune_11': 0.29, 'seed_avg_lgb': 0.23, 'tune_43': 0.17} -> rmse=29.19632 (лучший одиночный 29.39672)
+23:02:47 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.27
+23:02:47 [I] === добор времени, раунд 6 (Budget(elapsed=3032s, remaining=3268s))
+23:02:47 [I] === тюнинг XGBoost (продолжение): бюджет 300s, ~85s на пробу
+23:02:59 [I]   xtune_24 fold 1/2: rmse=29.48926 (13s) rss=0.4GB avail=1.5GB
+23:03:07 [I]   xtune_24 fold 2/2: rmse=29.71888 (8s) rss=0.4GB avail=1.9GB
+23:03:16 [I]   xtune_24 refit на всём train: 263 итераций (9s)
+23:03:16 [I] xtune_24: CV rmse=29.59426 (folds [29.4893, 29.7189]) за 29s
+23:03:16 [I] отклонено xtune_24: 29.59426 не лучше 29.19632
+23:03:27 [I]   xtune_25 fold 1/2: rmse=29.87114 (11s) rss=0.4GB avail=1.9GB
+23:03:36 [I]   xtune_25 fold 2/2: rmse=30.09894 (9s) rss=0.4GB avail=1.9GB
+23:03:43 [I]   xtune_25 refit на всём train: 285 итераций (7s)
+23:03:43 [I] xtune_25: CV rmse=29.97531 (folds [29.8711, 30.0989]) за 27s
+23:03:43 [I] отклонено xtune_25: 29.97531 не лучше 29.19632
+23:03:51 [I]   xtune_26 fold 1/2: rmse=29.52243 (8s) rss=0.4GB avail=2.1GB
+23:03:56 [I]   xtune_26 fold 2/2: rmse=29.62132 (5s) rss=0.4GB avail=2.4GB
+23:04:02 [I]   xtune_26 refit на всём train: 266 итераций (6s)
+23:04:02 [I] xtune_26: CV rmse=29.56760 (folds [29.5224, 29.6213]) за 19s
+23:04:02 [I] отклонено xtune_26: 29.56760 не лучше 29.19632
+23:04:08 [I]   xtune_27 fold 1/2: rmse=29.74866 (6s) rss=0.4GB avail=2.4GB
+23:04:16 [I]   xtune_27 fold 2/2: rmse=29.41684 (8s) rss=0.4GB avail=2.4GB
+23:04:24 [I]   xtune_27 refit на всём train: 446 итераций (7s)
+23:04:24 [I] xtune_27: CV rmse=29.59770 (folds [29.7487, 29.4168]) за 21s
+23:04:24 [I] отклонено xtune_27: 29.59770 не лучше 29.19632
+23:04:30 [I]   xtune_28 fold 1/2: rmse=29.44864 (6s) rss=0.4GB avail=2.5GB
+23:04:37 [I]   xtune_28 fold 2/2: rmse=29.55335 (7s) rss=0.4GB avail=2.4GB
+23:04:45 [I]   xtune_28 refit на всём train: 252 итераций (8s)
+23:04:45 [I] xtune_28: CV rmse=29.49647 (folds [29.4486, 29.5533]) за 21s
+23:04:45 [I] отклонено xtune_28: 29.49647 не лучше 29.19632
+23:04:53 [I]   xtune_29 fold 1/2: rmse=30.04971 (8s) rss=0.4GB avail=2.5GB
+23:05:00 [I]   xtune_29 fold 2/2: rmse=29.92257 (8s) rss=0.4GB avail=2.5GB
+23:05:12 [I]   xtune_29 refit на всём train: 432 итераций (12s)
+23:05:12 [I] xtune_29: CV rmse=29.99176 (folds [30.0497, 29.9226]) за 27s
+23:05:12 [I] отклонено xtune_29: 29.99176 не лучше 29.19632
+23:05:22 [I]   xtune_30 fold 1/2: rmse=29.99321 (9s) rss=0.4GB avail=2.5GB
+23:05:28 [I]   xtune_30 fold 2/2: rmse=30.70201 (6s) rss=0.4GB avail=2.5GB
+23:05:33 [I]   xtune_30 refit на всём train: 119 итераций (5s)
+23:05:33 [I] xtune_30: CV rmse=30.31872 (folds [29.9932, 30.702]) за 20s
+23:05:33 [I] отклонено xtune_30: 30.31872 не лучше 29.19632
+23:05:41 [I]   xtune_31 fold 1/2: rmse=30.28037 (8s) rss=0.4GB avail=2.5GB
+23:05:46 [I]   xtune_31 fold 2/2: rmse=31.24494 (5s) rss=0.4GB avail=2.5GB
+23:05:52 [I]   xtune_31 refit на всём train: 271 итераций (7s)
+23:05:52 [I] xtune_31: CV rmse=30.72429 (folds [30.2804, 31.2449]) за 19s
+23:05:52 [I] отклонено xtune_31: 30.72429 не лучше 29.19632
+23:06:00 [I]   xtune_32 fold 1/2: rmse=29.32878 (8s) rss=0.4GB avail=2.5GB
+23:06:06 [I]   xtune_32 fold 2/2: rmse=29.66174 (6s) rss=0.4GB avail=2.5GB
+23:06:14 [I]   xtune_32 refit на всём train: 300 итераций (8s)
+23:06:14 [I] xtune_32: CV rmse=29.48119 (folds [29.3288, 29.6617]) за 22s
+23:06:14 [I] отклонено xtune_32: 29.48119 не лучше 29.19632
+23:06:21 [I]   xtune_33 fold 1/2: rmse=29.46965 (7s) rss=0.4GB avail=2.6GB
+23:06:27 [I]   xtune_33 fold 2/2: rmse=29.72509 (6s) rss=0.4GB avail=2.7GB
+23:06:36 [I]   xtune_33 refit на всём train: 288 итераций (9s)
+23:06:36 [I] xtune_33: CV rmse=29.58649 (folds [29.4696, 29.7251]) за 22s
+23:06:36 [I] отклонено xtune_33: 29.58649 не лучше 29.19632
+23:06:42 [I]   xtune_34 fold 1/2: rmse=29.59423 (6s) rss=0.4GB avail=2.7GB
+23:06:46 [I]   xtune_34 fold 2/2: rmse=29.70327 (4s) rss=0.4GB avail=2.7GB
+23:06:51 [I]   xtune_34 refit на всём train: 228 итераций (5s)
+23:06:51 [I] xtune_34: CV rmse=29.64404 (folds [29.5942, 29.7033]) за 15s
+23:06:51 [I] отклонено xtune_34: 29.64404 не лучше 29.19632
+23:06:59 [I]   xtune_35 fold 1/2: rmse=29.89246 (8s) rss=0.4GB avail=2.7GB
+23:07:05 [I]   xtune_35 fold 2/2: rmse=29.87007 (6s) rss=0.4GB avail=2.7GB
+23:07:12 [I]   xtune_35 refit на всём train: 232 итераций (7s)
+23:07:12 [I] xtune_35: CV rmse=29.88225 (folds [29.8925, 29.8701]) за 20s
+23:07:12 [I] отклонено xtune_35: 29.88225 не лучше 29.19632
+23:07:19 [I]   xtune_36 fold 1/2: rmse=29.32199 (8s) rss=0.4GB avail=2.7GB
+23:07:27 [I]   xtune_36 fold 2/2: rmse=29.97649 (8s) rss=0.4GB avail=2.7GB
+23:07:37 [I]   xtune_36 refit на всём train: 283 итераций (10s)
+23:07:37 [I] xtune_36: CV rmse=29.62245 (folds [29.322, 29.9765]) за 25s
+23:07:37 [I] отклонено xtune_36: 29.62245 не лучше 29.19632
+23:07:44 [I]   xtune_37 fold 1/2: rmse=30.11577 (7s) rss=0.4GB avail=2.8GB
+23:07:51 [I]   xtune_37 fold 2/2: rmse=29.81914 (7s) rss=0.4GB avail=3.0GB
+23:08:00 [I]   xtune_37 refit на всём train: 124 итераций (9s)
+23:08:00 [I] xtune_37: CV rmse=29.98077 (folds [30.1158, 29.8191]) за 23s
+23:08:00 [I] отклонено xtune_37: 29.98077 не лучше 29.19632
+23:08:00 [I] тюнинг xgb завершён: 37 проб, лучший 29.196316541043082
+23:08:10 [I]   seed_lgb_106 fold 1/2: rmse=29.92352 (10s) rss=0.4GB avail=2.8GB
+23:08:18 [I]   seed_lgb_106 fold 2/2: rmse=29.75401 (7s) rss=0.4GB avail=2.7GB
+23:08:23 [I]   seed_lgb_106 refit на всём train: 266 итераций (6s)
+23:08:23 [I] seed_lgb_106: CV rmse=29.84629 (folds [29.9235, 29.754]) за 23s
+23:08:23 [I] отклонено seed_lgb_106: 29.84629 не лучше 29.19632
+23:08:29 [I]   seed_xgb_106 fold 1/2: rmse=29.27493 (5s) rss=0.4GB avail=2.7GB
+23:08:32 [I]   seed_xgb_106 fold 2/2: rmse=29.73693 (4s) rss=0.4GB avail=2.7GB
+23:08:37 [I]   seed_xgb_106 refit на всём train: 243 итераций (5s)
+23:08:37 [I] seed_xgb_106: CV rmse=29.48665 (folds [29.2749, 29.7369]) за 14s
+23:08:37 [I] отклонено seed_xgb_106: 29.48665 не лучше 29.19632
+23:08:37 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105', 'seed_xgb_106']: 29.38906
+23:08:37 [I] бленд: {'seed_xgb_105': 0.03, 'xtune_22': 0.11, 'xtune_6': 0.17, 'xtune_11': 0.29, 'seed_avg_lgb': 0.23, 'tune_43': 0.17} -> rmse=29.19632 (лучший одиночный 29.38906)
+23:08:37 [I] === добор времени, раунд 7 (Budget(elapsed=3382s, remaining=2918s))
+23:08:37 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+23:08:45 [I]   tune_76 fold 1/2: rmse=29.46870 (7s) rss=0.4GB avail=2.7GB
+23:08:50 [I]   tune_76 fold 2/2: rmse=29.79119 (5s) rss=0.4GB avail=2.8GB
+23:08:56 [I]   tune_76 refit на всём train: 384 итераций (6s)
+23:08:56 [I] tune_76: CV rmse=29.61630 (folds [29.4687, 29.7912]) за 18s
+23:08:56 [I] отклонено tune_76: 29.61630 не лучше 29.19632
+23:09:03 [I]   tune_77 fold 1/2: rmse=29.56222 (7s) rss=0.4GB avail=2.9GB
+23:09:10 [I]   tune_77 fold 2/2: rmse=29.68616 (7s) rss=0.4GB avail=2.8GB
+23:09:18 [I]   tune_77 refit на всём train: 357 итераций (9s)
+23:09:18 [I] tune_77: CV rmse=29.61884 (folds [29.5622, 29.6862]) за 23s
+23:09:19 [I] отклонено tune_77: 29.61884 не лучше 29.19632
+23:09:27 [I]   tune_78 fold 1/2: rmse=29.57359 (8s) rss=0.4GB avail=2.7GB
+23:09:31 [I]   tune_78 fold 2/2: rmse=30.12663 (5s) rss=0.4GB avail=2.7GB
+23:09:36 [I]   tune_78 refit на всём train: 271 итераций (4s)
+23:09:36 [I] tune_78: CV rmse=29.82724 (folds [29.5736, 30.1266]) за 17s
+23:09:36 [I] отклонено tune_78: 29.82724 не лучше 29.19632
+23:09:39 [I]   tune_79 fold 1/2: rmse=29.92192 (3s) rss=0.4GB avail=2.7GB
+23:09:43 [I]   tune_79 fold 2/2: rmse=29.89402 (3s) rss=0.4GB avail=2.7GB
+23:09:45 [I]   tune_79 refit на всём train: 153 итераций (3s)
+23:09:45 [I] tune_79: CV rmse=29.90919 (folds [29.9219, 29.894]) за 10s
+23:09:45 [I] отклонено tune_79: 29.90919 не лучше 29.19632
+23:09:49 [I]   tune_80 fold 1/2: rmse=29.74468 (4s) rss=0.4GB avail=2.7GB
+23:09:54 [I]   tune_80 fold 2/2: rmse=29.65751 (4s) rss=0.4GB avail=2.7GB
+23:09:57 [I]   tune_80 refit на всём train: 235 итераций (4s)
+23:09:57 [I] tune_80: CV rmse=29.70494 (folds [29.7447, 29.6575]) за 12s
+23:09:57 [I] отклонено tune_80: 29.70494 не лучше 29.19632
+23:10:04 [I]   tune_81 fold 1/2: rmse=29.77618 (6s) rss=0.4GB avail=2.7GB
+23:10:09 [I]   tune_81 fold 2/2: rmse=29.93706 (6s) rss=0.4GB avail=2.7GB
+23:10:15 [I]   tune_81 refit на всём train: 344 итераций (6s)
+23:10:15 [I] tune_81: CV rmse=29.84970 (folds [29.7762, 29.9371]) за 18s
+23:10:15 [I] отклонено tune_81: 29.84970 не лучше 29.19632
+23:10:17 [I]   tune_82 fold 1/2: rmse=30.69617 (2s) rss=0.4GB avail=2.7GB
+23:10:20 [I]   tune_82 fold 2/2: rmse=30.02067 (3s) rss=0.4GB avail=2.8GB
+23:10:22 [I]   tune_82 refit на всём train: 58 итераций (1s)
+23:10:22 [I] tune_82: CV rmse=30.38978 (folds [30.6962, 30.0207]) за 6s
+23:10:22 [I] отклонено tune_82: 30.38978 не лучше 29.19632
+23:10:33 [I]   tune_83 fold 1/2: rmse=29.64256 (11s) rss=0.4GB avail=2.7GB
+23:10:38 [I]   tune_83 fold 2/2: rmse=29.72791 (5s) rss=0.4GB avail=2.7GB
+23:10:44 [I]   tune_83 refit на всём train: 278 итераций (5s)
+23:10:44 [I] tune_83: CV rmse=29.68154 (folds [29.6426, 29.7279]) за 22s
+23:10:44 [I] отклонено tune_83: 29.68154 не лучше 29.19632
+23:10:50 [I]   tune_84 fold 1/2: rmse=29.74673 (7s) rss=0.4GB avail=2.7GB
+23:10:55 [I]   tune_84 fold 2/2: rmse=29.96408 (5s) rss=0.4GB avail=2.8GB
+23:11:01 [I]   tune_84 refit на всём train: 303 итераций (6s)
+23:11:01 [I] tune_84: CV rmse=29.84611 (folds [29.7467, 29.9641]) за 17s
+23:11:01 [I] отклонено tune_84: 29.84611 не лучше 29.19632
+23:11:07 [I]   tune_85 fold 1/2: rmse=30.77431 (6s) rss=0.4GB avail=2.7GB
+23:11:14 [I]   tune_85 fold 2/2: rmse=29.71313 (7s) rss=0.4GB avail=2.6GB
+23:11:20 [I]   tune_85 refit на всём train: 284 итераций (6s)
+23:11:20 [I] tune_85: CV rmse=30.29467 (folds [30.7743, 29.7131]) за 19s
+23:11:20 [I] отклонено tune_85: 30.29467 не лучше 29.19632
+23:11:34 [I]   tune_86 fold 1/2: rmse=29.58015 (14s) rss=0.4GB avail=2.6GB
+23:11:43 [I]   tune_86 fold 2/2: rmse=30.09828 (9s) rss=0.4GB avail=2.6GB
+23:11:54 [I]   tune_86 refit на всём train: 334 итераций (11s)
+23:11:54 [I] tune_86: CV rmse=29.81771 (folds [29.5802, 30.0983]) за 34s
+23:11:54 [I] отклонено tune_86: 29.81771 не лучше 29.19632
+23:11:59 [I]   tune_87 fold 1/2: rmse=29.67069 (5s) rss=0.4GB avail=2.5GB
+23:12:05 [I]   tune_87 fold 2/2: rmse=29.91594 (6s) rss=0.4GB avail=2.4GB
+23:12:10 [I]   tune_87 refit на всём train: 297 итераций (4s)
+23:12:10 [I] tune_87: CV rmse=29.78286 (folds [29.6707, 29.9159]) за 16s
+23:12:10 [I] отклонено tune_87: 29.78286 не лучше 29.19632
+23:12:16 [I]   tune_88 fold 1/2: rmse=29.68205 (6s) rss=0.4GB avail=2.4GB
+23:12:22 [I]   tune_88 fold 2/2: rmse=29.73044 (5s) rss=0.4GB avail=2.5GB
+23:12:28 [I]   tune_88 refit на всём train: 324 итераций (6s)
+23:12:28 [I] tune_88: CV rmse=29.70414 (folds [29.682, 29.7304]) за 18s
+23:12:28 [I] отклонено tune_88: 29.70414 не лучше 29.19632
+23:12:40 [I]   tune_89 fold 1/2: rmse=29.75295 (12s) rss=0.4GB avail=2.3GB
+23:12:46 [I]   tune_89 fold 2/2: rmse=29.74058 (6s) rss=0.4GB avail=2.3GB
+23:12:51 [I]   tune_89 refit на всём train: 404 итераций (5s)
+23:12:51 [I] tune_89: CV rmse=29.74730 (folds [29.7529, 29.7406]) за 23s
+23:12:51 [I] отклонено tune_89: 29.74730 не лучше 29.19632
+23:12:56 [I]   tune_90 fold 1/2: rmse=29.84940 (6s) rss=0.4GB avail=2.2GB
+23:13:02 [I]   tune_90 fold 2/2: rmse=29.87445 (6s) rss=0.4GB avail=2.2GB
+23:13:08 [I]   tune_90 refit на всём train: 282 итераций (6s)
+23:13:08 [I] tune_90: CV rmse=29.86083 (folds [29.8494, 29.8745]) за 17s
+23:13:08 [I] отклонено tune_90: 29.86083 не лучше 29.19632
+23:13:14 [I]   tune_91 fold 1/2: rmse=29.85978 (6s) rss=0.4GB avail=2.2GB
+23:13:19 [I]   tune_91 fold 2/2: rmse=30.14608 (5s) rss=0.4GB avail=2.3GB
+23:13:27 [I]   tune_91 refit на всём train: 294 итераций (8s)
+23:13:27 [I] tune_91: CV rmse=29.99077 (folds [29.8598, 30.1461]) за 19s
+23:13:27 [I] отклонено tune_91: 29.99077 не лучше 29.19632
+23:13:34 [I]   tune_92 fold 1/2: rmse=29.68560 (8s) rss=0.4GB avail=2.2GB
+23:13:43 [I]   tune_92 fold 2/2: rmse=29.58290 (9s) rss=0.4GB avail=2.2GB
+23:13:51 [I]   tune_92 refit на всём train: 362 итераций (8s)
+23:13:51 [I] tune_92: CV rmse=29.63878 (folds [29.6856, 29.5829]) за 24s
+23:13:51 [I] отклонено tune_92: 29.63878 не лучше 29.19632
+23:13:51 [I] тюнинг lgb завершён: 92 проб, лучший 29.196316541043082
+23:13:57 [I]   seed_lgb_107 fold 1/2: rmse=29.62066 (5s) rss=0.4GB avail=2.7GB
+23:14:00 [I]   seed_lgb_107 fold 2/2: rmse=29.86377 (4s) rss=0.4GB avail=2.7GB
+23:14:05 [I]   seed_lgb_107 refit на всём train: 269 итераций (5s)
+23:14:05 [I] seed_lgb_107: CV rmse=29.73185 (folds [29.6207, 29.8638]) за 14s
+23:14:05 [I] отклонено seed_lgb_107: 29.73185 не лучше 29.19632
+23:14:13 [I]   seed_xgb_107 fold 1/2: rmse=29.59906 (8s) rss=0.4GB avail=2.7GB
+23:14:20 [I]   seed_xgb_107 fold 2/2: rmse=29.66685 (6s) rss=0.4GB avail=2.7GB
+23:14:26 [I]   seed_xgb_107 refit на всём train: 259 итераций (7s)
+23:14:26 [I] seed_xgb_107: CV rmse=29.63002 (folds [29.5991, 29.6669]) за 21s
+23:14:27 [I] отклонено seed_xgb_107: 29.63002 не лучше 29.19632
+23:14:27 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105', 'seed_xgb_106']: 29.38906
+23:14:27 [I] бленд: {'seed_xgb_105': 0.03, 'xtune_22': 0.11, 'xtune_6': 0.17, 'xtune_11': 0.29, 'seed_avg_lgb': 0.23, 'tune_43': 0.17} -> rmse=29.19632 (лучший одиночный 29.38906)
+23:14:27 [I] === добор времени, раунд 8 (Budget(elapsed=3732s, remaining=2568s))
+23:14:27 [I] === тюнинг XGBoost (продолжение): бюджет 300s, ~60s на пробу
+23:14:37 [I]   xtune_38 fold 1/2: rmse=29.64666 (10s) rss=0.4GB avail=2.7GB
+23:14:45 [I]   xtune_38 fold 2/2: rmse=29.80039 (8s) rss=0.4GB avail=2.7GB
+23:14:52 [I]   xtune_38 refit на всём train: 443 итераций (7s)
+23:14:52 [I] xtune_38: CV rmse=29.71691 (folds [29.6467, 29.8004]) за 25s
+23:14:52 [I] отклонено xtune_38: 29.71691 не лучше 29.19632
+23:15:01 [I]   xtune_39 fold 1/2: rmse=29.63183 (8s) rss=0.4GB avail=2.7GB
+23:15:06 [I]   xtune_39 fold 2/2: rmse=30.23795 (6s) rss=0.4GB avail=2.7GB
+23:15:14 [I]   xtune_39 refit на всём train: 389 итераций (8s)
+23:15:14 [I] xtune_39: CV rmse=29.90995 (folds [29.6318, 30.238]) за 22s
+23:15:14 [I] отклонено xtune_39: 29.90995 не лучше 29.19632
+23:15:19 [I]   xtune_40 fold 1/2: rmse=29.01761 (5s) rss=0.4GB avail=2.7GB
+23:15:24 [I]   xtune_40 fold 2/2: rmse=30.26209 (5s) rss=0.4GB avail=2.7GB
+23:15:29 [I]   xtune_40 refit на всём train: 138 итераций (5s)
+23:15:29 [I] xtune_40: CV rmse=29.59201 (folds [29.0176, 30.2621]) за 15s
+23:15:29 [I] отклонено xtune_40: 29.59201 не лучше 29.19632
+23:15:43 [I]   xtune_41 fold 1/2: rmse=29.50693 (14s) rss=0.4GB avail=2.7GB
+23:15:52 [I]   xtune_41 fold 2/2: rmse=30.15146 (9s) rss=0.4GB avail=2.7GB
+23:16:04 [I]   xtune_41 refit на всём train: 571 итераций (11s)
+23:16:04 [I] xtune_41: CV rmse=29.80278 (folds [29.5069, 30.1515]) за 35s
+23:16:04 [I] отклонено xtune_41: 29.80278 не лучше 29.19632
+23:16:15 [I]   xtune_42 fold 1/2: rmse=29.48772 (11s) rss=0.4GB avail=2.7GB
+23:16:22 [I]   xtune_42 fold 2/2: rmse=29.63283 (7s) rss=0.4GB avail=2.7GB
+23:16:31 [I]   xtune_42 refit на всём train: 318 итераций (9s)
+23:16:31 [I] xtune_42: CV rmse=29.55403 (folds [29.4877, 29.6328]) за 27s
+23:16:31 [I] отклонено xtune_42: 29.55403 не лучше 29.19632
+23:16:39 [I]   xtune_43 fold 1/2: rmse=29.56236 (8s) rss=0.4GB avail=2.7GB
+23:16:44 [I]   xtune_43 fold 2/2: rmse=29.80260 (5s) rss=0.4GB avail=2.7GB
+23:16:50 [I]   xtune_43 refit на всём train: 303 итераций (6s)
+23:16:50 [I] xtune_43: CV rmse=29.67223 (folds [29.5624, 29.8026]) за 19s
+23:16:50 [I] отклонено xtune_43: 29.67223 не лучше 29.19632
+23:16:57 [I]   xtune_44 fold 1/2: rmse=29.42463 (7s) rss=0.4GB avail=2.7GB
+23:17:02 [I]   xtune_44 fold 2/2: rmse=29.56254 (5s) rss=0.4GB avail=2.7GB
+23:17:08 [I]   xtune_44 refit на всём train: 242 итераций (6s)
+23:17:08 [I] xtune_44: CV rmse=29.48764 (folds [29.4246, 29.5625]) за 18s
+23:17:08 [I] отклонено xtune_44: 29.48764 не лучше 29.19632
+23:17:17 [I]   xtune_45 fold 1/2: rmse=29.68137 (8s) rss=0.4GB avail=2.7GB
+23:17:26 [I]   xtune_45 fold 2/2: rmse=29.77211 (10s) rss=0.4GB avail=2.7GB
+23:17:34 [I]   xtune_45 refit на всём train: 244 итераций (8s)
+23:17:34 [I] xtune_45: CV rmse=29.72281 (folds [29.6814, 29.7721]) за 26s
+23:17:34 [I] отклонено xtune_45: 29.72281 не лучше 29.19632
+23:17:41 [I]   xtune_46 fold 1/2: rmse=29.66923 (7s) rss=0.4GB avail=2.7GB
+23:17:49 [I]   xtune_46 fold 2/2: rmse=29.89272 (8s) rss=0.4GB avail=2.7GB
+23:17:56 [I]   xtune_46 refit на всём train: 215 итераций (7s)
+23:17:56 [I] xtune_46: CV rmse=29.77142 (folds [29.6692, 29.8927]) за 22s
+23:17:56 [I] отклонено xtune_46: 29.77142 не лучше 29.19632
+23:18:05 [I]   xtune_47 fold 1/2: rmse=29.71216 (8s) rss=0.4GB avail=2.7GB
+23:18:10 [I]   xtune_47 fold 2/2: rmse=29.63673 (6s) rss=0.4GB avail=2.7GB
+23:18:16 [I]   xtune_47 refit на всём train: 190 итераций (6s)
+23:18:16 [I] xtune_47: CV rmse=29.67777 (folds [29.7122, 29.6367]) за 20s
+23:18:16 [I] отклонено xtune_47: 29.67777 не лучше 29.19632
+23:18:21 [I]   xtune_48 fold 1/2: rmse=29.88113 (5s) rss=0.4GB avail=2.7GB
+23:18:25 [I]   xtune_48 fold 2/2: rmse=30.77557 (4s) rss=0.4GB avail=2.7GB
+23:18:28 [I]   xtune_48 refit на всём train: 92 итераций (3s)
+23:18:28 [I] xtune_48: CV rmse=30.29257 (folds [29.8811, 30.7756]) за 12s
+23:18:28 [I] отклонено xtune_48: 30.29257 не лучше 29.19632
+23:18:36 [I]   xtune_49 fold 1/2: rmse=29.42918 (8s) rss=0.4GB avail=2.7GB
+23:18:41 [I]   xtune_49 fold 2/2: rmse=30.04952 (5s) rss=0.4GB avail=2.7GB
+23:18:47 [I]   xtune_49 refit на всём train: 286 итераций (7s)
+23:18:47 [I] xtune_49: CV rmse=29.71387 (folds [29.4292, 30.0495]) за 19s
+23:18:47 [I] отклонено xtune_49: 29.71387 не лучше 29.19632
+23:18:52 [I]   xtune_50 fold 1/2: rmse=29.73146 (5s) rss=0.4GB avail=2.7GB
+23:18:56 [I]   xtune_50 fold 2/2: rmse=29.70086 (4s) rss=0.4GB avail=2.7GB
+23:19:00 [I]   xtune_50 refit на всём train: 173 итераций (4s)
+23:19:00 [I] xtune_50: CV rmse=29.71750 (folds [29.7315, 29.7009]) за 13s
+23:19:00 [I] отклонено xtune_50: 29.71750 не лучше 29.19632
+23:19:05 [I]   xtune_51 fold 1/2: rmse=29.50120 (4s) rss=0.4GB avail=2.7GB
+23:19:08 [I]   xtune_51 fold 2/2: rmse=30.09081 (3s) rss=0.4GB avail=2.7GB
+23:19:12 [I]   xtune_51 refit на всём train: 143 итераций (4s)
+23:19:12 [I] xtune_51: CV rmse=29.77171 (folds [29.5012, 30.0908]) за 11s
+23:19:12 [I] отклонено xtune_51: 29.77171 не лучше 29.19632
+23:19:23 [I]   xtune_52 fold 1/2: rmse=29.23478 (11s) rss=0.4GB avail=2.7GB
+23:19:29 [I]   xtune_52 fold 2/2: rmse=30.18040 (6s) rss=0.4GB avail=2.7GB
+23:19:56 [I]   xtune_52 refit на всём train: 322 итераций (26s)
+23:19:56 [I] xtune_52: CV rmse=29.67004 (folds [29.2348, 30.1804]) за 44s
+23:19:56 [I] отклонено xtune_52: 29.67004 не лучше 29.19632
+23:19:56 [I] тюнинг xgb завершён: 52 проб, лучший 29.196316541043082
+23:20:08 [I]   seed_lgb_108 fold 1/2: rmse=29.67327 (12s) rss=0.4GB avail=2.7GB
+23:20:11 [I]   seed_lgb_108 fold 2/2: rmse=29.61574 (3s) rss=0.4GB avail=2.7GB
+23:20:20 [I]   seed_lgb_108 refit на всём train: 271 итераций (8s)
+23:20:20 [I] seed_lgb_108: CV rmse=29.64703 (folds [29.6733, 29.6157]) за 24s
+23:20:20 [I] отклонено seed_lgb_108: 29.64703 не лучше 29.19632
+23:20:27 [I]   seed_xgb_108 fold 1/2: rmse=29.42605 (7s) rss=0.4GB avail=2.6GB
+23:20:32 [I]   seed_xgb_108 fold 2/2: rmse=29.64000 (6s) rss=0.4GB avail=2.6GB
+23:20:37 [I]   seed_xgb_108 refit на всём train: 262 итераций (5s)
+23:20:37 [I] seed_xgb_108: CV rmse=29.52388 (folds [29.4261, 29.64]) за 17s
+23:20:37 [I] отклонено seed_xgb_108: 29.52388 не лучше 29.19632
+23:20:37 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108']: 29.39098
+23:20:38 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.38906)
+23:20:38 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.39
+23:20:38 [I] === добор времени, раунд 9 (Budget(elapsed=4103s, remaining=2197s))
+23:20:38 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+23:20:43 [I]   tune_93 fold 1/2: rmse=29.72666 (5s) rss=0.4GB avail=2.6GB
+23:20:47 [I]   tune_93 fold 2/2: rmse=29.73308 (5s) rss=0.4GB avail=2.6GB
+23:20:52 [I]   tune_93 refit на всём train: 342 итераций (4s)
+23:20:52 [I] tune_93: CV rmse=29.72959 (folds [29.7267, 29.7331]) за 14s
+23:20:52 [I] отклонено tune_93: 29.72959 не лучше 29.19561
+23:20:57 [I]   tune_94 fold 1/2: rmse=29.73489 (6s) rss=0.4GB avail=2.7GB
+23:21:03 [I]   tune_94 fold 2/2: rmse=29.83292 (5s) rss=0.4GB avail=2.7GB
+23:21:09 [I]   tune_94 refit на всём train: 295 итераций (6s)
+23:21:09 [I] tune_94: CV rmse=29.77966 (folds [29.7349, 29.8329]) за 17s
+23:21:09 [I] отклонено tune_94: 29.77966 не лучше 29.19561
+23:21:16 [I]   tune_95 fold 1/2: rmse=29.58930 (7s) rss=0.4GB avail=2.6GB
+23:21:21 [I]   tune_95 fold 2/2: rmse=29.90970 (5s) rss=0.4GB avail=2.6GB
+23:21:26 [I]   tune_95 refit на всём train: 297 итераций (5s)
+23:21:26 [I] tune_95: CV rmse=29.73594 (folds [29.5893, 29.9097]) за 17s
+23:21:26 [I] отклонено tune_95: 29.73594 не лучше 29.19561
+23:21:34 [I]   tune_96 fold 1/2: rmse=29.50781 (7s) rss=0.4GB avail=2.6GB
+23:21:39 [I]   tune_96 fold 2/2: rmse=29.76392 (6s) rss=0.4GB avail=2.6GB
+23:21:46 [I]   tune_96 refit на всём train: 303 итераций (6s)
+23:21:46 [I] tune_96: CV rmse=29.62495 (folds [29.5078, 29.7639]) за 20s
+23:21:46 [I] отклонено tune_96: 29.62495 не лучше 29.19561
+23:21:53 [I]   tune_97 fold 1/2: rmse=29.85679 (7s) rss=0.4GB avail=2.6GB
+23:21:59 [I]   tune_97 fold 2/2: rmse=29.78196 (6s) rss=0.4GB avail=2.6GB
+23:22:06 [I]   tune_97 refit на всём train: 359 итераций (7s)
+23:22:06 [I] tune_97: CV rmse=29.82266 (folds [29.8568, 29.782]) за 20s
+23:22:06 [I] отклонено tune_97: 29.82266 не лучше 29.19561
+23:22:12 [I]   tune_98 fold 1/2: rmse=29.62030 (6s) rss=0.4GB avail=2.6GB
+23:22:16 [I]   tune_98 fold 2/2: rmse=29.88475 (5s) rss=0.4GB avail=2.6GB
+23:22:21 [I]   tune_98 refit на всём train: 325 итераций (5s)
+23:22:21 [I] tune_98: CV rmse=29.74127 (folds [29.6203, 29.8847]) за 15s
+23:22:21 [I] отклонено tune_98: 29.74127 не лучше 29.19561
+23:22:29 [I]   tune_99 fold 1/2: rmse=29.57145 (7s) rss=0.4GB avail=2.7GB
+23:22:33 [I]   tune_99 fold 2/2: rmse=29.74681 (4s) rss=0.4GB avail=2.7GB
+23:22:39 [I]   tune_99 refit на всём train: 314 итераций (6s)
+23:22:39 [I] tune_99: CV rmse=29.65160 (folds [29.5715, 29.7468]) за 17s
+23:22:39 [I] отклонено tune_99: 29.65160 не лучше 29.19561
+23:22:44 [I]   tune_100 fold 1/2: rmse=29.75819 (5s) rss=0.4GB avail=2.7GB
+23:22:48 [I]   tune_100 fold 2/2: rmse=29.85955 (4s) rss=0.4GB avail=2.7GB
+23:22:52 [I]   tune_100 refit на всём train: 297 итераций (4s)
+23:22:52 [I] tune_100: CV rmse=29.80449 (folds [29.7582, 29.8596]) за 13s
+23:22:52 [I] отклонено tune_100: 29.80449 не лучше 29.19561
+23:22:58 [I]   tune_101 fold 1/2: rmse=30.76595 (6s) rss=0.4GB avail=2.7GB
+23:23:04 [I]   tune_101 fold 2/2: rmse=33.27544 (6s) rss=0.4GB avail=2.7GB
+23:23:10 [I]   tune_101 refit на всём train: 457 итераций (6s)
+23:23:10 [I] tune_101: CV rmse=31.93559 (folds [30.766, 33.2754]) за 17s
+23:23:10 [I] отклонено tune_101: 31.93559 не лучше 29.19561
+23:23:17 [I]   tune_102 fold 1/2: rmse=29.76809 (7s) rss=0.4GB avail=2.7GB
+23:23:26 [I]   tune_102 fold 2/2: rmse=29.79350 (9s) rss=0.4GB avail=2.7GB
+23:23:36 [I]   tune_102 refit на всём train: 300 итераций (10s)
+23:23:36 [I] tune_102: CV rmse=29.77969 (folds [29.7681, 29.7935]) за 26s
+23:23:36 [I] отклонено tune_102: 29.77969 не лучше 29.19561
+23:23:45 [I]   tune_103 fold 1/2: rmse=29.64415 (8s) rss=0.4GB avail=2.6GB
+23:23:51 [I]   tune_103 fold 2/2: rmse=29.81508 (6s) rss=0.4GB avail=2.6GB
+23:23:58 [I]   tune_103 refit на всём train: 296 итераций (7s)
+23:23:58 [I] tune_103: CV rmse=29.72227 (folds [29.6441, 29.8151]) за 21s
+23:23:58 [I] отклонено tune_103: 29.72227 не лучше 29.19561
+23:24:12 [I]   tune_104 fold 1/2: rmse=29.74431 (14s) rss=0.4GB avail=2.6GB
+23:24:20 [I]   tune_104 fold 2/2: rmse=30.03336 (8s) rss=0.4GB avail=2.6GB
+23:24:31 [I]   tune_104 refit на всём train: 316 итераций (10s)
+23:24:31 [I] tune_104: CV rmse=29.87656 (folds [29.7443, 30.0334]) за 33s
+23:24:31 [I] отклонено tune_104: 29.87656 не лучше 29.19561
+23:24:42 [I]   tune_105 fold 1/2: rmse=29.40220 (11s) rss=0.4GB avail=2.6GB
+23:24:49 [I]   tune_105 fold 2/2: rmse=29.86736 (7s) rss=0.4GB avail=2.6GB
+23:24:57 [I]   tune_105 refit на всём train: 360 итераций (8s)
+23:24:57 [I] tune_105: CV rmse=29.61538 (folds [29.4022, 29.8674]) за 26s
+23:24:57 [I] отклонено tune_105: 29.61538 не лучше 29.19561
+23:25:16 [I]   tune_106 fold 1/2: rmse=29.95254 (18s) rss=0.4GB avail=2.4GB
+23:25:38 [I]   tune_106 fold 2/2: rmse=31.09779 (22s) rss=0.4GB avail=2.5GB
+23:25:59 [I]   tune_106 refit на всём train: 316 итераций (21s)
+23:25:59 [I] tune_106: CV rmse=30.48050 (folds [29.9525, 31.0978]) за 61s
+23:25:59 [I] отклонено tune_106: 30.48050 не лучше 29.19561
+23:25:59 [I] тюнинг lgb завершён: 106 проб, лучший 29.195609848184986
+23:26:20 [I]   seed_lgb_109 fold 1/2: rmse=29.76036 (21s) rss=0.4GB avail=2.4GB
+23:26:34 [I]   seed_lgb_109 fold 2/2: rmse=30.07577 (14s) rss=0.4GB avail=2.5GB
+23:26:56 [I]   seed_lgb_109 refit на всём train: 279 итераций (22s)
+23:26:56 [I] seed_lgb_109: CV rmse=29.90471 (folds [29.7604, 30.0758]) за 57s
+23:26:56 [I] отклонено seed_lgb_109: 29.90471 не лучше 29.19561
+23:27:21 [I]   seed_xgb_109 fold 1/2: rmse=29.56129 (25s) rss=0.4GB avail=2.3GB
+23:27:45 [I]   seed_xgb_109 fold 2/2: rmse=29.77460 (24s) rss=0.4GB avail=2.2GB
+23:28:14 [I]   seed_xgb_109 refit на всём train: 211 итераций (29s)
+23:28:14 [I] seed_xgb_109: CV rmse=29.65882 (folds [29.5613, 29.7746]) за 78s
+23:28:14 [I] отклонено seed_xgb_109: 29.65882 не лучше 29.19561
+23:28:14 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108']: 29.39098
+23:28:14 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.38906)
+23:28:14 [I] === добор времени, раунд 10 (Budget(elapsed=4559s, remaining=1741s))
+23:28:14 [I] === тюнинг XGBoost (продолжение): бюджет 300s, ~78s на пробу
+23:28:25 [I]   xtune_53 fold 1/2: rmse=29.64527 (11s) rss=0.4GB avail=2.7GB
+23:28:33 [I]   xtune_53 fold 2/2: rmse=30.45470 (8s) rss=0.4GB avail=2.8GB
+23:28:41 [I]   xtune_53 refit на всём train: 293 итераций (8s)
+23:28:41 [I] xtune_53: CV rmse=30.01735 (folds [29.6453, 30.4547]) за 27s
+23:28:41 [I] отклонено xtune_53: 30.01735 не лучше 29.19561
+23:28:51 [I]   xtune_54 fold 1/2: rmse=29.83193 (10s) rss=0.4GB avail=2.8GB
+23:28:56 [I]   xtune_54 fold 2/2: rmse=29.97897 (6s) rss=0.4GB avail=2.8GB
+23:29:06 [I]   xtune_54 refit на всём train: 212 итераций (10s)
+23:29:06 [I] xtune_54: CV rmse=29.89912 (folds [29.8319, 29.979]) за 25s
+23:29:06 [I] отклонено xtune_54: 29.89912 не лучше 29.19561
+23:29:14 [I]   xtune_55 fold 1/2: rmse=29.55343 (8s) rss=0.4GB avail=2.7GB
+23:29:22 [I]   xtune_55 fold 2/2: rmse=29.75216 (7s) rss=0.4GB avail=2.7GB
+23:29:28 [I]   xtune_55 refit на всём train: 273 итераций (7s)
+23:29:28 [I] xtune_55: CV rmse=29.64429 (folds [29.5534, 29.7522]) за 22s
+23:29:28 [I] отклонено xtune_55: 29.64429 не лучше 29.19561
+23:29:37 [I]   xtune_56 fold 1/2: rmse=29.51705 (8s) rss=0.4GB avail=2.7GB
+23:29:44 [I]   xtune_56 fold 2/2: rmse=30.58803 (7s) rss=0.4GB avail=2.7GB
+23:29:51 [I]   xtune_56 refit на всём train: 305 итераций (7s)
+23:29:51 [I] xtune_56: CV rmse=30.01052 (folds [29.517, 30.588]) за 22s
+23:29:51 [I] отклонено xtune_56: 30.01052 не лучше 29.19561
+23:29:58 [I]   xtune_57 fold 1/2: rmse=29.57585 (8s) rss=0.4GB avail=2.8GB
+23:30:05 [I]   xtune_57 fold 2/2: rmse=30.03301 (7s) rss=0.4GB avail=2.7GB
+23:30:15 [I]   xtune_57 refit на всём train: 373 итераций (9s)
+23:30:15 [I] xtune_57: CV rmse=29.78534 (folds [29.5758, 30.033]) за 24s
+23:30:15 [I] отклонено xtune_57: 29.78534 не лучше 29.19561
+23:30:26 [I]   xtune_58 fold 1/2: rmse=29.38535 (12s) rss=0.4GB avail=2.9GB
+23:30:32 [I]   xtune_58 fold 2/2: rmse=30.27227 (6s) rss=0.4GB avail=2.9GB
+23:30:41 [I]   xtune_58 refit на всём train: 238 итераций (9s)
+23:30:41 [I] xtune_58: CV rmse=29.79336 (folds [29.3854, 30.2723]) за 26s
+23:30:41 [I] отклонено xtune_58: 29.79336 не лучше 29.19561
+23:30:50 [I]   xtune_59 fold 1/2: rmse=29.89529 (9s) rss=0.4GB avail=2.9GB
+23:30:58 [I]   xtune_59 fold 2/2: rmse=30.63766 (8s) rss=0.4GB avail=2.7GB
+23:31:04 [I]   xtune_59 refit на всём train: 231 итераций (7s)
+23:31:04 [I] xtune_59: CV rmse=30.23632 (folds [29.8953, 30.6377]) за 23s
+23:31:04 [I] отклонено xtune_59: 30.23632 не лучше 29.19561
+23:31:12 [I]   xtune_60 fold 1/2: rmse=29.77906 (7s) rss=0.4GB avail=2.6GB
+23:31:17 [I]   xtune_60 fold 2/2: rmse=29.66292 (5s) rss=0.4GB avail=2.6GB
+23:31:21 [I]   xtune_60 refit на всём train: 186 итераций (4s)
+23:31:21 [I] xtune_60: CV rmse=29.72612 (folds [29.7791, 29.6629]) за 17s
+23:31:21 [I] отклонено xtune_60: 29.72612 не лучше 29.19561
+23:31:25 [I]   xtune_61 fold 1/2: rmse=29.60824 (4s) rss=0.4GB avail=2.6GB
+23:31:28 [I]   xtune_61 fold 2/2: rmse=30.33931 (3s) rss=0.4GB avail=2.6GB
+23:31:32 [I]   xtune_61 refit на всём train: 178 итераций (3s)
+23:31:32 [I] xtune_61: CV rmse=29.94407 (folds [29.6082, 30.3393]) за 11s
+23:31:32 [I] отклонено xtune_61: 29.94407 не лучше 29.19561
+23:31:38 [I]   xtune_62 fold 1/2: rmse=29.58213 (6s) rss=0.4GB avail=2.6GB
+23:31:43 [I]   xtune_62 fold 2/2: rmse=29.82701 (5s) rss=0.4GB avail=2.6GB
+23:31:48 [I]   xtune_62 refit на всём train: 197 итераций (5s)
+23:31:48 [I] xtune_62: CV rmse=29.69413 (folds [29.5821, 29.827]) за 16s
+23:31:48 [I] отклонено xtune_62: 29.69413 не лучше 29.19561
+23:31:53 [I]   xtune_63 fold 1/2: rmse=29.75081 (5s) rss=0.4GB avail=2.6GB
+23:31:58 [I]   xtune_63 fold 2/2: rmse=29.90108 (5s) rss=0.4GB avail=2.6GB
+23:32:03 [I]   xtune_63 refit на всём train: 160 итераций (5s)
+23:32:03 [I] xtune_63: CV rmse=29.81947 (folds [29.7508, 29.9011]) за 14s
+23:32:03 [I] отклонено xtune_63: 29.81947 не лучше 29.19561
+23:32:09 [I]   xtune_64 fold 1/2: rmse=29.59630 (6s) rss=0.4GB avail=2.6GB
+23:32:14 [I]   xtune_64 fold 2/2: rmse=29.93727 (5s) rss=0.4GB avail=2.6GB
+23:32:20 [I]   xtune_64 refit на всём train: 222 итераций (5s)
+23:32:20 [I] xtune_64: CV rmse=29.75238 (folds [29.5963, 29.9373]) за 17s
+23:32:20 [I] отклонено xtune_64: 29.75238 не лучше 29.19561
+23:32:29 [I]   xtune_65 fold 1/2: rmse=29.61311 (9s) rss=0.4GB avail=2.6GB
+23:32:35 [I]   xtune_65 fold 2/2: rmse=30.01190 (6s) rss=0.4GB avail=2.6GB
+23:32:42 [I]   xtune_65 refit на всём train: 309 итераций (6s)
+23:32:42 [I] xtune_65: CV rmse=29.79575 (folds [29.6131, 30.0119]) за 22s
+23:32:42 [I] отклонено xtune_65: 29.79575 не лучше 29.19561
+23:32:48 [I]   xtune_66 fold 1/2: rmse=31.06750 (6s) rss=0.4GB avail=2.6GB
+23:32:53 [I]   xtune_66 fold 2/2: rmse=31.56903 (5s) rss=0.4GB avail=2.6GB
+23:32:59 [I]   xtune_66 refit на всём train: 381 итераций (6s)
+23:32:59 [I] xtune_66: CV rmse=31.29736 (folds [31.0675, 31.569]) за 17s
+23:32:59 [I] отклонено xtune_66: 31.29736 не лучше 29.19561
+23:33:06 [I]   xtune_67 fold 1/2: rmse=29.52610 (7s) rss=0.4GB avail=2.7GB
+23:33:11 [I]   xtune_67 fold 2/2: rmse=30.09881 (5s) rss=0.4GB avail=2.6GB
+23:33:18 [I]   xtune_67 refit на всём train: 316 итераций (7s)
+23:33:18 [I] xtune_67: CV rmse=29.78881 (folds [29.5261, 30.0988]) за 19s
+23:33:18 [I] отклонено xtune_67: 29.78881 не лучше 29.19561
+23:33:18 [I] тюнинг xgb завершён: 67 проб, лучший 29.195609848184986
+23:33:22 [I]   seed_lgb_110 fold 1/2: rmse=29.74984 (4s) rss=0.4GB avail=2.7GB
+23:33:25 [I]   seed_lgb_110 fold 2/2: rmse=29.90533 (3s) rss=0.4GB avail=2.7GB
+23:33:29 [I]   seed_lgb_110 refit на всём train: 270 итераций (4s)
+23:33:29 [I] seed_lgb_110: CV rmse=29.82090 (folds [29.7498, 29.9053]) за 11s
+23:33:29 [I] отклонено seed_lgb_110: 29.82090 не лучше 29.19561
+23:33:36 [I]   seed_xgb_110 fold 1/2: rmse=29.63788 (7s) rss=0.4GB avail=2.7GB
+23:33:41 [I]   seed_xgb_110 fold 2/2: rmse=30.01204 (5s) rss=0.4GB avail=2.7GB
+23:33:47 [I]   seed_xgb_110 refit на всём train: 233 итераций (6s)
+23:33:47 [I] seed_xgb_110: CV rmse=29.80920 (folds [29.6379, 30.012]) за 18s
+23:33:47 [I] отклонено seed_xgb_110: 29.80920 не лучше 29.19561
+23:33:47 [I] усреднение по сидам ['xtune_22', 'seed_xgb_104', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108']: 29.39098
+23:33:48 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.38906)
+23:33:48 [I] === добор времени, раунд 11 (Budget(elapsed=4893s, remaining=1407s))
+23:33:48 [I] === тюнинг LightGBM (продолжение): бюджет 300s, ~60s на пробу
+23:33:53 [I]   tune_107 fold 1/2: rmse=29.78249 (5s) rss=0.4GB avail=2.7GB
+23:33:57 [I]   tune_107 fold 2/2: rmse=30.33374 (4s) rss=0.4GB avail=2.7GB
+23:34:01 [I]   tune_107 refit на всём train: 291 итераций (4s)
+23:34:01 [I] tune_107: CV rmse=30.03530 (folds [29.7825, 30.3337]) за 13s
+23:34:01 [I] отклонено tune_107: 30.03530 не лучше 29.19561
+23:34:06 [I]   tune_108 fold 1/2: rmse=30.30082 (4s) rss=0.4GB avail=2.7GB
+23:34:09 [I]   tune_108 fold 2/2: rmse=30.15234 (3s) rss=0.4GB avail=2.7GB
+23:34:11 [I]   tune_108 refit на всём train: 98 итераций (2s)
+23:34:11 [I] tune_108: CV rmse=30.23316 (folds [30.3008, 30.1523]) за 10s
+23:34:11 [I] отклонено tune_108: 30.23316 не лучше 29.19561
+23:34:19 [I]   tune_109 fold 1/2: rmse=29.64028 (7s) rss=0.4GB avail=2.7GB
+23:34:24 [I]   tune_109 fold 2/2: rmse=29.88949 (5s) rss=0.4GB avail=2.7GB
+23:34:29 [I]   tune_109 refit на всём train: 293 итераций (5s)
+23:34:29 [I] tune_109: CV rmse=29.75426 (folds [29.6403, 29.8895]) за 18s
+23:34:29 [I] отклонено tune_109: 29.75426 не лучше 29.19561
+23:34:33 [I]   tune_110 fold 1/2: rmse=30.05792 (3s) rss=0.4GB avail=2.7GB
+23:34:35 [I]   tune_110 fold 2/2: rmse=30.40600 (2s) rss=0.4GB avail=2.7GB
+23:34:37 [I]   tune_110 refit на всём train: 108 итераций (2s)
+23:34:37 [I] tune_110: CV rmse=30.21726 (folds [30.0579, 30.406]) за 8s
+23:34:37 [I] отклонено tune_110: 30.21726 не лучше 29.19561
+23:34:41 [I]   tune_111 fold 1/2: rmse=29.62119 (4s) rss=0.4GB avail=2.7GB
+23:34:45 [I]   tune_111 fold 2/2: rmse=29.63810 (3s) rss=0.4GB avail=2.7GB
+23:34:48 [I]   tune_111 refit на всём train: 334 итераций (4s)
+23:34:48 [I] tune_111: CV rmse=29.62891 (folds [29.6212, 29.6381]) за 11s
+23:34:48 [I] отклонено tune_111: 29.62891 не лучше 29.19561
+23:34:52 [I]   tune_112 fold 1/2: rmse=29.62499 (4s) rss=0.4GB avail=2.7GB
+23:34:57 [I]   tune_112 fold 2/2: rmse=29.53084 (4s) rss=0.4GB avail=2.7GB
+23:35:14 [I]   tune_112 refit на всём train: 390 итераций (18s)
+23:35:14 [I] tune_112: CV rmse=29.58207 (folds [29.625, 29.5308]) за 26s
+23:35:14 [I] отклонено tune_112: 29.58207 не лучше 29.19561
+23:35:35 [I]   tune_113 fold 1/2: rmse=29.70006 (21s) rss=0.4GB avail=2.7GB
+23:35:57 [I]   tune_113 fold 2/2: rmse=29.65290 (22s) rss=0.4GB avail=2.6GB
+23:36:24 [I]   tune_113 refit на всём train: 461 итераций (27s)
+23:36:24 [I] tune_113: CV rmse=29.67855 (folds [29.7001, 29.6529]) за 69s
+23:36:24 [I] отклонено tune_113: 29.67855 не лучше 29.19561
+23:36:34 [I]   tune_114 fold 1/2: rmse=30.16294 (10s) rss=0.4GB avail=2.5GB
+23:36:45 [I]   tune_114 fold 2/2: rmse=29.85931 (11s) rss=0.4GB avail=2.9GB
+23:36:49 [I]   tune_114 refit на всём train: 280 итераций (4s)
+23:36:49 [I] tune_114: CV rmse=30.02476 (folds [30.1629, 29.8593]) за 25s
+23:36:49 [I] отклонено tune_114: 30.02476 не лучше 29.19561
+23:36:53 [I]   tune_115 fold 1/2: rmse=30.04092 (3s) rss=0.4GB avail=2.8GB
+23:36:57 [I]   tune_115 fold 2/2: rmse=29.81823 (4s) rss=0.4GB avail=2.9GB
+23:37:01 [I]   tune_115 refit на всём train: 282 итераций (4s)
+23:37:01 [I] tune_115: CV rmse=29.93951 (folds [30.0409, 29.8182]) за 11s
+23:37:01 [I] отклонено tune_115: 29.93951 не лучше 29.19561
+23:37:05 [I]   tune_116 fold 1/2: rmse=29.89421 (4s) rss=0.4GB avail=2.8GB
+23:37:08 [I]   tune_116 fold 2/2: rmse=29.95255 (3s) rss=0.4GB avail=2.9GB
+23:37:11 [I]   tune_116 refit на всём train: 252 итераций (3s)
+23:37:11 [I] tune_116: CV rmse=29.92085 (folds [29.8942, 29.9525]) за 10s
+23:37:11 [I] отклонено tune_116: 29.92085 не лучше 29.19561
+23:37:14 [I]   tune_117 fold 1/2: rmse=29.93618 (3s) rss=0.4GB avail=2.8GB
+23:37:18 [I]   tune_117 fold 2/2: rmse=29.45827 (4s) rss=0.4GB avail=2.9GB
+23:37:22 [I]   tune_117 refit на всём train: 258 итераций (4s)
+23:37:22 [I] tune_117: CV rmse=29.71905 (folds [29.9362, 29.4583]) за 12s
+23:37:22 [I] отклонено tune_117: 29.71905 не лучше 29.19561
+23:37:27 [I]   tune_118 fold 1/2: rmse=29.85428 (4s) rss=0.4GB avail=2.9GB
+23:37:36 [I]   tune_118 fold 2/2: rmse=29.78549 (10s) rss=0.4GB avail=2.8GB
+23:37:41 [I]   tune_118 refit на всём train: 278 итераций (4s)
+23:37:41 [I] tune_118: CV rmse=29.82291 (folds [29.8543, 29.7855]) за 18s
+23:37:41 [I] отклонено tune_118: 29.82291 не лучше 29.19561
+23:37:45 [I]   tune_119 fold 1/2: rmse=29.78715 (4s) rss=0.4GB avail=2.8GB
+23:37:48 [I]   tune_119 fold 2/2: rmse=29.77513 (3s) rss=0.4GB avail=2.8GB
+23:37:52 [I]   tune_119 refit на всём train: 305 итераций (4s)
+23:37:52 [I] tune_119: CV rmse=29.78166 (folds [29.7871, 29.7751]) за 12s
+23:37:52 [I] отклонено tune_119: 29.78166 не лучше 29.19561
+23:37:58 [I]   tune_120 fold 1/2: rmse=29.58105 (5s) rss=0.4GB avail=2.8GB
+23:38:01 [I]   tune_120 fold 2/2: rmse=29.84672 (3s) rss=0.4GB avail=2.8GB
+23:38:05 [I]   tune_120 refit на всём train: 400 итераций (4s)
+23:38:05 [I] tune_120: CV rmse=29.70258 (folds [29.5811, 29.8467]) за 12s
+23:38:05 [I] отклонено tune_120: 29.70258 не лучше 29.19561
+23:38:12 [I]   tune_121 fold 1/2: rmse=29.68618 (7s) rss=0.4GB avail=2.8GB
+23:38:16 [I]   tune_121 fold 2/2: rmse=30.04157 (5s) rss=0.4GB avail=2.8GB
+23:38:21 [I]   tune_121 refit на всём train: 280 итераций (5s)
+23:38:21 [I] tune_121: CV rmse=29.84888 (folds [29.6862, 30.0416]) за 16s
+23:38:21 [I] отклонено tune_121: 29.84888 не лучше 29.19561
+23:38:28 [I]   tune_122 fold 1/2: rmse=29.40795 (6s) rss=0.4GB avail=2.8GB
+23:38:32 [I]   tune_122 fold 2/2: rmse=29.71400 (4s) rss=0.4GB avail=2.8GB
+23:38:36 [I]   tune_122 refit на всём train: 321 итераций (3s)
+23:38:36 [I] tune_122: CV rmse=29.54801 (folds [29.408, 29.714]) за 14s
+23:38:36 [I] отклонено tune_122: 29.54801 не лучше 29.19561
+23:38:40 [I]   tune_123 fold 1/2: rmse=29.72522 (4s) rss=0.4GB avail=2.8GB
+23:38:43 [I]   tune_123 fold 2/2: rmse=29.76342 (3s) rss=0.4GB avail=2.8GB
+23:38:47 [I]   tune_123 refit на всём train: 325 итераций (4s)
+23:38:47 [I] tune_123: CV rmse=29.74266 (folds [29.7252, 29.7634]) за 11s
+23:38:47 [I] отклонено tune_123: 29.74266 не лучше 29.19561
+23:39:00 [I]   tune_124 fold 1/2: rmse=29.83650 (13s) rss=0.4GB avail=2.7GB
+23:39:07 [I]   tune_124 fold 2/2: rmse=30.32633 (7s) rss=0.4GB avail=2.8GB
+23:39:14 [I]   tune_124 refit на всём train: 266 итераций (7s)
+23:39:14 [I] tune_124: CV rmse=30.06102 (folds [29.8365, 30.3263]) за 27s
+23:39:14 [I] отклонено tune_124: 30.06102 не лучше 29.19561
+23:39:14 [I] тюнинг lgb завершён: 124 проб, лучший 29.195609848184986
+23:39:18 [I]   seed_lgb_111 fold 1/2: rmse=29.64604 (4s) rss=0.4GB avail=2.8GB
+23:39:24 [I]   seed_lgb_111 fold 2/2: rmse=29.63135 (5s) rss=0.4GB avail=2.8GB
+23:39:30 [I]   seed_lgb_111 refit на всём train: 319 итераций (6s)
+23:39:30 [I] seed_lgb_111: CV rmse=29.63934 (folds [29.646, 29.6314]) за 16s
+23:39:30 [I] отклонено seed_lgb_111: 29.63934 не лучше 29.19561
+23:39:36 [I]   seed_xgb_111 fold 1/2: rmse=29.32013 (6s) rss=0.4GB avail=2.8GB
+23:39:40 [I]   seed_xgb_111 fold 2/2: rmse=29.92810 (4s) rss=0.4GB avail=2.8GB
+23:39:45 [I]   seed_xgb_111 refit на всём train: 234 итераций (5s)
+23:39:45 [I] seed_xgb_111: CV rmse=29.59912 (folds [29.3201, 29.9281]) за 15s
+23:39:45 [I] отклонено seed_xgb_111: 29.59912 не лучше 29.19561
+23:39:45 [I] усреднение по сидам ['xtune_22', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108']: 29.37756
+23:39:45 [I] бленд: {'seed_xgb_105': 0.08, 'xtune_22': 0.06, 'xtune_6': 0.17, 'xtune_44': 0.1, 'xtune_11': 0.21, 'seed_avg_lgb': 0.21, 'tune_43': 0.17} -> rmse=29.19526 (лучший одиночный 29.37756)
+23:39:45 [I] submission.csv записан (blend): 22449 строк, колонки ['id', 'site_eui'], mean=79.39
+23:39:45 [I] === добор времени, раунд 12 (Budget(elapsed=5250s, remaining=1050s))
+23:39:45 [I] === тюнинг XGBoost (продолжение): бюджет 273s, ~60s на пробу
+23:39:53 [I]   xtune_68 fold 1/2: rmse=29.50417 (7s) rss=0.4GB avail=2.8GB
+23:39:58 [I]   xtune_68 fold 2/2: rmse=30.00301 (6s) rss=0.4GB avail=2.8GB
+23:40:05 [I]   xtune_68 refit на всём train: 184 итераций (6s)
+23:40:05 [I] xtune_68: CV rmse=29.73285 (folds [29.5042, 30.003]) за 19s
+23:40:05 [I] отклонено xtune_68: 29.73285 не лучше 29.19526
+23:40:12 [I]   xtune_69 fold 1/2: rmse=29.14934 (8s) rss=0.4GB avail=2.7GB
+23:40:17 [I]   xtune_69 fold 2/2: rmse=29.92843 (5s) rss=0.4GB avail=2.6GB
+23:40:23 [I]   xtune_69 refit на всём train: 200 итераций (6s)
+23:40:23 [I] xtune_69: CV rmse=29.50742 (folds [29.1493, 29.9284]) за 18s
+23:40:23 [I] отклонено xtune_69: 29.50742 не лучше 29.19526
+23:40:29 [I]   xtune_70 fold 1/2: rmse=29.55723 (6s) rss=0.4GB avail=2.6GB
+23:40:34 [I]   xtune_70 fold 2/2: rmse=29.47855 (5s) rss=0.4GB avail=2.6GB
+23:40:39 [I]   xtune_70 refit на всём train: 255 итераций (5s)
+23:40:39 [I] xtune_70: CV rmse=29.52135 (folds [29.5572, 29.4786]) за 16s
+23:40:39 [I] отклонено xtune_70: 29.52135 не лучше 29.19526
+23:40:44 [I]   xtune_71 fold 1/2: rmse=29.76401 (5s) rss=0.4GB avail=2.5GB
+23:40:48 [I]   xtune_71 fold 2/2: rmse=30.02117 (4s) rss=0.4GB avail=2.4GB
+23:40:53 [I]   xtune_71 refit на всём train: 242 итераций (4s)
+23:40:53 [I] xtune_71: CV rmse=29.88163 (folds [29.764, 30.0212]) за 14s
+23:40:53 [I] отклонено xtune_71: 29.88163 не лучше 29.19526
+23:40:57 [I]   xtune_72 fold 1/2: rmse=29.39018 (4s) rss=0.4GB avail=2.4GB
+23:41:01 [I]   xtune_72 fold 2/2: rmse=30.07010 (4s) rss=0.4GB avail=2.3GB
+23:41:04 [I]   xtune_72 refit на всём train: 151 итераций (3s)
+23:41:04 [I] xtune_72: CV rmse=29.70238 (folds [29.3902, 30.0701]) за 11s
+23:41:04 [I] отклонено xtune_72: 29.70238 не лучше 29.19526
+23:41:08 [I]   xtune_73 fold 1/2: rmse=29.51580 (5s) rss=0.4GB avail=2.3GB
+23:41:12 [I]   xtune_73 fold 2/2: rmse=30.08225 (4s) rss=0.4GB avail=2.3GB
+23:41:17 [I]   xtune_73 refit на всём train: 183 итераций (5s)
+23:41:17 [I] xtune_73: CV rmse=29.77563 (folds [29.5158, 30.0823]) за 14s
+23:41:17 [I] отклонено xtune_73: 29.77563 не лучше 29.19526
+23:41:23 [I]   xtune_74 fold 1/2: rmse=29.46714 (5s) rss=0.4GB avail=2.3GB
+23:41:27 [I]   xtune_74 fold 2/2: rmse=30.15086 (4s) rss=0.4GB avail=2.3GB
+23:41:32 [I]   xtune_74 refit на всём train: 128 итераций (4s)
+23:41:32 [I] xtune_74: CV rmse=29.78109 (folds [29.4671, 30.1509]) за 14s
+23:41:32 [I] отклонено xtune_74: 29.78109 не лучше 29.19526
+23:41:39 [I]   xtune_75 fold 1/2: rmse=29.46676 (7s) rss=0.4GB avail=2.8GB
+23:41:44 [I]   xtune_75 fold 2/2: rmse=29.85148 (5s) rss=0.4GB avail=2.8GB
+23:41:50 [I]   xtune_75 refit на всём train: 225 итераций (6s)
+23:41:50 [I] xtune_75: CV rmse=29.64294 (folds [29.4668, 29.8515]) за 18s
+23:41:50 [I] отклонено xtune_75: 29.64294 не лучше 29.19526
+23:42:02 [I]   xtune_76 fold 1/2: rmse=29.59434 (12s) rss=0.4GB avail=2.7GB
+23:42:09 [I]   xtune_76 fold 2/2: rmse=30.10053 (7s) rss=0.4GB avail=2.7GB
+23:42:17 [I]   xtune_76 refit на всём train: 239 итераций (8s)
+23:42:17 [I] xtune_76: CV rmse=29.82640 (folds [29.5943, 30.1005]) за 27s
+23:42:17 [I] отклонено xtune_76: 29.82640 не лучше 29.19526
+23:42:24 [I]   xtune_77 fold 1/2: rmse=29.94162 (7s) rss=0.4GB avail=2.7GB
+23:42:30 [I]   xtune_77 fold 2/2: rmse=30.10277 (6s) rss=0.4GB avail=2.7GB
+23:42:38 [I]   xtune_77 refit на всём train: 339 итераций (8s)
+23:42:38 [I] xtune_77: CV rmse=30.01526 (folds [29.9416, 30.1028]) за 20s
+23:42:38 [I] отклонено xtune_77: 30.01526 не лучше 29.19526
+23:42:42 [I]   xtune_78 fold 1/2: rmse=29.70125 (4s) rss=0.4GB avail=2.7GB
+23:42:45 [I]   xtune_78 fold 2/2: rmse=29.88894 (3s) rss=0.4GB avail=2.7GB
+23:42:48 [I]   xtune_78 refit на всём train: 150 итераций (3s)
+23:42:48 [I] xtune_78: CV rmse=29.78704 (folds [29.7012, 29.8889]) за 10s
+23:42:48 [I] отклонено xtune_78: 29.78704 не лучше 29.19526
+23:42:55 [I]   xtune_79 fold 1/2: rmse=29.41549 (7s) rss=0.4GB avail=2.7GB
+23:43:00 [I]   xtune_79 fold 2/2: rmse=29.67179 (5s) rss=0.4GB avail=2.7GB
+23:43:08 [I]   xtune_79 refit на всём train: 295 итераций (8s)
+23:43:08 [I] xtune_79: CV rmse=29.53273 (folds [29.4155, 29.6718]) за 20s
+23:43:08 [I] отклонено xtune_79: 29.53273 не лучше 29.19526
+23:43:12 [I]   xtune_80 fold 1/2: rmse=29.78342 (4s) rss=0.4GB avail=2.7GB
+23:43:15 [I]   xtune_80 fold 2/2: rmse=29.98167 (3s) rss=0.4GB avail=2.7GB
+23:43:18 [I]   xtune_80 refit на всём train: 153 итераций (3s)
+23:43:18 [I] xtune_80: CV rmse=29.87405 (folds [29.7834, 29.9817]) за 11s
+23:43:18 [I] отклонено xtune_80: 29.87405 не лучше 29.19526
+23:43:23 [I]   xtune_81 fold 1/2: rmse=29.87500 (5s) rss=0.4GB avail=2.7GB
+23:43:27 [I]   xtune_81 fold 2/2: rmse=30.02935 (4s) rss=0.4GB avail=2.7GB
+23:43:31 [I]   xtune_81 refit на всём train: 223 итераций (4s)
+23:43:31 [I] xtune_81: CV rmse=29.94553 (folds [29.875, 30.0294]) за 12s
+23:43:31 [I] отклонено xtune_81: 29.94553 не лучше 29.19526
+23:43:37 [I]   xtune_82 fold 1/2: rmse=29.52769 (6s) rss=0.4GB avail=2.7GB
+23:43:43 [I]   xtune_82 fold 2/2: rmse=29.55149 (5s) rss=0.4GB avail=2.7GB
+23:43:50 [I]   xtune_82 refit на всём train: 274 итераций (7s)
+23:43:50 [I] xtune_82: CV rmse=29.53855 (folds [29.5277, 29.5515]) за 18s
+23:43:50 [I] отклонено xtune_82: 29.53855 не лучше 29.19526
+23:43:57 [I]   xtune_83 fold 1/2: rmse=29.56729 (7s) rss=0.4GB avail=2.7GB
+23:44:02 [I]   xtune_83 fold 2/2: rmse=29.98741 (5s) rss=0.4GB avail=2.7GB
+23:44:09 [I]   xtune_83 refit на всём train: 325 итераций (7s)
+23:44:09 [I] xtune_83: CV rmse=29.75974 (folds [29.5673, 29.9874]) за 19s
+23:44:09 [I] отклонено xtune_83: 29.75974 не лучше 29.19526
+23:44:14 [I]   xtune_84 fold 1/2: rmse=29.53261 (5s) rss=0.4GB avail=2.8GB
+23:44:17 [I]   xtune_84 fold 2/2: rmse=29.94647 (3s) rss=0.4GB avail=2.8GB
+23:44:21 [I]   xtune_84 refit на всём train: 233 итераций (4s)
+23:44:21 [I] xtune_84: CV rmse=29.72218 (folds [29.5326, 29.9465]) за 12s
+23:44:21 [I] отклонено xtune_84: 29.72218 не лучше 29.19526
+23:44:21 [I] тюнинг xgb завершён: 84 проб, лучший 29.19526143945242
+23:44:23 [I]   seed_lgb_112 fold 1/2: rmse=29.67475 (2s) rss=0.4GB avail=2.8GB
+23:44:25 [I]   seed_lgb_112 fold 2/2: rmse=29.76733 (2s) rss=0.4GB avail=2.8GB
+23:44:27 [I]   seed_lgb_112 refit на всём train: 320 итераций (2s)
+23:44:27 [I] seed_lgb_112: CV rmse=29.71704 (folds [29.6748, 29.7673]) за 6s
+23:44:27 [I] отклонено seed_lgb_112: 29.71704 не лучше 29.19526
+23:44:31 [I]   seed_xgb_112 fold 1/2: rmse=29.47211 (4s) rss=0.4GB avail=2.8GB
+23:44:35 [I]   seed_xgb_112 fold 2/2: rmse=29.43879 (4s) rss=0.4GB avail=2.8GB
+23:44:40 [I]   seed_xgb_112 refit на всём train: 249 итераций (4s)
+23:44:40 [I] seed_xgb_112: CV rmse=29.45691 (folds [29.4721, 29.4388]) за 13s
+23:44:40 [I] отклонено seed_xgb_112: 29.45691 не лучше 29.19526
+23:44:40 [I] усреднение по сидам ['xtune_22', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108', 'seed_xgb_112']: 29.37333
+23:44:40 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.37333)
+23:44:40 [I] === добор времени, раунд 13 (Budget(elapsed=5545s, remaining=755s))
+23:44:40 [I] === тюнинг LightGBM (продолжение): бюджет 125s, ~60s на пробу
+23:44:44 [I]   tune_125 fold 1/2: rmse=29.82950 (4s) rss=0.4GB avail=2.8GB
+23:44:46 [I]   tune_125 fold 2/2: rmse=29.90755 (3s) rss=0.4GB avail=2.8GB
+23:44:49 [I]   tune_125 refit на всём train: 281 итераций (3s)
+23:44:49 [I] tune_125: CV rmse=29.86514 (folds [29.8295, 29.9076]) за 9s
+23:44:49 [I] отклонено tune_125: 29.86514 не лучше 29.19526
+23:44:52 [I]   tune_126 fold 1/2: rmse=29.38135 (3s) rss=0.4GB avail=2.8GB
+23:44:56 [I]   tune_126 fold 2/2: rmse=29.73811 (3s) rss=0.4GB avail=2.8GB
+23:45:00 [I]   tune_126 refit на всём train: 544 итераций (4s)
+23:45:00 [I] tune_126: CV rmse=29.54469 (folds [29.3813, 29.7381]) за 10s
+23:45:00 [I] отклонено tune_126: 29.54469 не лучше 29.19526
+23:45:02 [I]   tune_127 fold 1/2: rmse=29.74692 (3s) rss=0.4GB avail=2.8GB
+23:45:05 [I]   tune_127 fold 2/2: rmse=29.89628 (3s) rss=0.4GB avail=2.8GB
+23:45:08 [I]   tune_127 refit на всём train: 367 итераций (3s)
+23:45:08 [I] tune_127: CV rmse=29.81517 (folds [29.7469, 29.8963]) за 8s
+23:45:08 [I] отклонено tune_127: 29.81517 не лучше 29.19526
+23:45:11 [I]   tune_128 fold 1/2: rmse=29.82336 (3s) rss=0.4GB avail=2.8GB
+23:45:13 [I]   tune_128 fold 2/2: rmse=30.74013 (2s) rss=0.4GB avail=2.8GB
+23:45:15 [I]   tune_128 refit на всём train: 279 итераций (2s)
+23:45:15 [I] tune_128: CV rmse=30.24516 (folds [29.8234, 30.7401]) за 6s
+23:45:15 [I] отклонено tune_128: 30.24516 не лучше 29.19526
+23:45:18 [I]   tune_129 fold 1/2: rmse=29.74622 (3s) rss=0.4GB avail=2.8GB
+23:45:21 [I]   tune_129 fold 2/2: rmse=29.74573 (3s) rss=0.4GB avail=2.8GB
+23:45:25 [I]   tune_129 refit на всём train: 492 итераций (4s)
+23:45:25 [I] tune_129: CV rmse=29.74600 (folds [29.7462, 29.7457]) за 10s
+23:45:25 [I] отклонено tune_129: 29.74600 не лучше 29.19526
+23:45:34 [I]   tune_130 fold 1/2: rmse=29.84311 (9s) rss=0.4GB avail=2.8GB
+23:45:42 [I]   tune_130 fold 2/2: rmse=29.94302 (8s) rss=0.4GB avail=2.8GB
+23:45:50 [I]   tune_130 refit на всём train: 271 итераций (7s)
+23:45:50 [I] tune_130: CV rmse=29.88874 (folds [29.8431, 29.943]) за 25s
+23:45:50 [I] отклонено tune_130: 29.88874 не лучше 29.19526
+23:45:55 [I]   tune_131 fold 1/2: rmse=29.65110 (5s) rss=0.4GB avail=2.7GB
+23:45:58 [I]   tune_131 fold 2/2: rmse=30.05797 (3s) rss=0.4GB avail=2.7GB
+23:46:02 [I]   tune_131 refit на всём train: 304 итераций (4s)
+23:46:02 [I] tune_131: CV rmse=29.83746 (folds [29.6511, 30.058]) за 12s
+23:46:02 [I] отклонено tune_131: 29.83746 не лучше 29.19526
+23:46:04 [I]   tune_132 fold 1/2: rmse=29.89412 (3s) rss=0.4GB avail=2.7GB
+23:46:07 [I]   tune_132 fold 2/2: rmse=29.73714 (3s) rss=0.4GB avail=2.8GB
+23:46:11 [I]   tune_132 refit на всём train: 349 итераций (3s)
+23:46:11 [I] tune_132: CV rmse=29.82259 (folds [29.8941, 29.7371]) за 9s
+23:46:11 [I] отклонено tune_132: 29.82259 не лучше 29.19526
+23:46:14 [I]   tune_133 fold 1/2: rmse=29.74637 (3s) rss=0.4GB avail=2.8GB
+23:46:17 [I]   tune_133 fold 2/2: rmse=29.58236 (3s) rss=0.4GB avail=2.8GB
+23:46:19 [I]   tune_133 refit на всём train: 381 итераций (2s)
+23:46:19 [I] tune_133: CV rmse=29.67164 (folds [29.7464, 29.5824]) за 9s
+23:46:19 [I] отклонено tune_133: 29.67164 не лучше 29.19526
+23:46:22 [I]   tune_134 fold 1/2: rmse=29.73632 (3s) rss=0.4GB avail=2.7GB
+23:46:24 [I]   tune_134 fold 2/2: rmse=29.84723 (2s) rss=0.4GB avail=2.8GB
+23:46:27 [I]   tune_134 refit на всём train: 332 итераций (2s)
+23:46:27 [I] tune_134: CV rmse=29.78699 (folds [29.7363, 29.8472]) за 7s
+23:46:27 [I] отклонено tune_134: 29.78699 не лучше 29.19526
+23:46:29 [I]   tune_135 fold 1/2: rmse=29.66702 (2s) rss=0.4GB avail=2.8GB
+23:46:33 [I]   tune_135 fold 2/2: rmse=29.42668 (4s) rss=0.4GB avail=2.8GB
+23:46:36 [I]   tune_135 refit на всём train: 515 итераций (3s)
+23:46:36 [I] tune_135: CV rmse=29.55759 (folds [29.667, 29.4267]) за 9s
+23:46:36 [I] отклонено tune_135: 29.55759 не лучше 29.19526
+23:46:39 [I]   tune_136 fold 1/2: rmse=29.62233 (2s) rss=0.4GB avail=2.8GB
+23:46:40 [I]   tune_136 fold 2/2: rmse=29.89957 (2s) rss=0.4GB avail=2.8GB
+23:46:42 [I]   tune_136 refit на всём train: 318 итераций (2s)
+23:46:42 [I] tune_136: CV rmse=29.74917 (folds [29.6223, 29.8996]) за 6s
+23:46:42 [I] отклонено tune_136: 29.74917 не лучше 29.19526
+23:46:45 [I]   tune_137 fold 1/2: rmse=29.75394 (2s) rss=0.4GB avail=2.8GB
+23:46:47 [I]   tune_137 fold 2/2: rmse=29.77201 (2s) rss=0.4GB avail=2.7GB
+23:46:50 [I]   tune_137 refit на всём train: 403 итераций (2s)
+23:46:50 [I] tune_137: CV rmse=29.76219 (folds [29.7539, 29.772]) за 7s
+23:46:50 [I] отклонено tune_137: 29.76219 не лучше 29.19526
+23:46:50 [I] тюнинг lgb завершён: 137 проб, лучший 29.19526143945242
+23:46:52 [I]   seed_lgb_113 fold 1/2: rmse=29.65774 (2s) rss=0.4GB avail=2.8GB
+23:46:53 [I]   seed_lgb_113 fold 2/2: rmse=30.01710 (1s) rss=0.4GB avail=2.8GB
+23:46:56 [I]   seed_lgb_113 refit на всём train: 259 итераций (2s)
+23:46:56 [I] seed_lgb_113: CV rmse=29.82226 (folds [29.6577, 30.0171]) за 6s
+23:46:56 [I] отклонено seed_lgb_113: 29.82226 не лучше 29.19526
+23:47:01 [I]   seed_xgb_113 fold 1/2: rmse=29.70613 (5s) rss=0.4GB avail=2.8GB
+23:47:05 [I]   seed_xgb_113 fold 2/2: rmse=29.69058 (5s) rss=0.4GB avail=2.8GB
+23:47:11 [I]   seed_xgb_113 refit на всём train: 248 итераций (6s)
+23:47:11 [I] seed_xgb_113: CV rmse=29.69904 (folds [29.7061, 29.6906]) за 15s
+23:47:11 [I] отклонено seed_xgb_113: 29.69904 не лучше 29.19526
+23:47:11 [I] усреднение по сидам ['xtune_22', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108', 'seed_xgb_112']: 29.37333
+23:47:11 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.37333)
+23:47:11 [I] === добор времени, раунд 14 (Budget(elapsed=5696s, remaining=604s))
+23:47:14 [I]   seed_lgb_114 fold 1/2: rmse=29.81380 (2s) rss=0.4GB avail=2.8GB
+23:47:16 [I]   seed_lgb_114 fold 2/2: rmse=29.64198 (3s) rss=0.4GB avail=2.8GB
+23:47:19 [I]   seed_lgb_114 refit на всём train: 314 итераций (3s)
+23:47:19 [I] seed_lgb_114: CV rmse=29.73551 (folds [29.8138, 29.642]) за 8s
+23:47:19 [I] отклонено seed_lgb_114: 29.73551 не лучше 29.19526
+23:47:26 [I]   seed_xgb_114 fold 1/2: rmse=29.52514 (7s) rss=0.4GB avail=2.7GB
+23:47:31 [I]   seed_xgb_114 fold 2/2: rmse=29.70232 (5s) rss=0.4GB avail=2.7GB
+23:47:36 [I]   seed_xgb_114 refit на всём train: 247 итераций (5s)
+23:47:36 [I] seed_xgb_114: CV rmse=29.60612 (folds [29.5251, 29.7023]) за 17s
+23:47:36 [I] отклонено seed_xgb_114: 29.60612 не лучше 29.19526
+23:47:36 [I] усреднение по сидам ['xtune_22', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108', 'seed_xgb_112']: 29.37333
+23:47:36 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.37333)
+23:47:36 [I] === добор времени, раунд 15 (Budget(elapsed=5721s, remaining=579s))
+23:47:39 [I]   seed_lgb_115 fold 1/2: rmse=29.79088 (3s) rss=0.4GB avail=2.7GB
+23:47:42 [I]   seed_lgb_115 fold 2/2: rmse=29.88572 (3s) rss=0.4GB avail=2.7GB
+23:47:44 [I]   seed_lgb_115 refit на всём train: 278 итераций (2s)
+23:47:44 [I] seed_lgb_115: CV rmse=29.83420 (folds [29.7909, 29.8857]) за 8s
+23:47:44 [I] отклонено seed_lgb_115: 29.83420 не лучше 29.19526
+23:47:51 [I]   seed_xgb_115 fold 1/2: rmse=29.44372 (7s) rss=0.4GB avail=2.7GB
+23:47:55 [I]   seed_xgb_115 fold 2/2: rmse=29.83484 (4s) rss=0.4GB avail=2.7GB
+23:48:01 [I]   seed_xgb_115 refit на всём train: 255 итераций (5s)
+23:48:01 [I] seed_xgb_115: CV rmse=29.62284 (folds [29.4437, 29.8348]) за 16s
+23:48:01 [I] отклонено seed_xgb_115: 29.62284 не лучше 29.19526
+23:48:01 [I] усреднение по сидам ['xtune_22', 'seed_xgb_105', 'seed_xgb_106', 'seed_xgb_108', 'seed_xgb_112']: 29.37333
+23:48:01 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.37333)
+23:48:02 [I] бленд: {'seed_xgb_105': 0.1, 'xtune_22': 0.08, 'xtune_6': 0.16, 'xtune_44': 0.12, 'xtune_11': 0.2, 'seed_avg_lgb': 0.2, 'tune_43': 0.16} -> rmse=29.19561 (лучший одиночный 29.37333)
+23:48:02 [I] submission.csv записан (final): 22449 строк, колонки ['id', 'site_eui'], mean=79.39
+23:48:02 [I] ИТОГ: type=regression target=site_eui id=id metric=rmse(min) classes=- time_col=Year_Factor source=heuristic | best=blend rmse=29.19526 | llm_mode=off calls=0 prompt_tok=0 completion_tok=0
+23:48:02 [I] завершено за 5747s, submission.csv: есть
