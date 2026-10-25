@@ -66,6 +66,11 @@ STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context",
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
 # вклада классификации на платформе; False = новые гипотезы регрессии включены
 REG_V5_COMPAT = False
+# True = при валидации вперёд по времени добор времени как в v7 (26.22): до 48 раундов, тюнинг только пока есть
+# улучшения, «медленные» модели одним сидом, сиды для всех семейств. v9 (добор до конца бюджета) дал на платформе
+# 25.76 против 26.22 при той же классификации — проверяем, не переподбирает ли долгий поиск регрессию по 2 годам
+# валидации. На классификацию (обычная CV) флаг не влияет.
+EXTRA_TIME_V7_FOR_TIME_CV = True
 # при валидации вперёд по времени фолдов мало (2–3) и разброс одной модели велик (на задаче 1 один и тот же
 # конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
 EVAL_SEEDS_TIME = 3
@@ -580,6 +585,8 @@ class Researcher:
         if not self.refit_full or EVAL_SEEDS_TIME <= 1:
             return 1
         if name.startswith(("tune_", "xtune_", "seed_")):
+            return 1
+        if name.startswith("slow_") and EXTRA_TIME_V7_FOR_TIME_CV:
             return 1
         return EVAL_SEEDS_TIME
 
@@ -1122,16 +1129,20 @@ class Researcher:
         slow_done: set[str] = set()
         # число раундов ограничено только бюджетом времени (память: prune_results держит ≤16 результатов);
         # на платформе регрессия раньше заканчивала за ~час из трёх — остаток времени пропадал
-        max_rounds = 24 if REG_V5_COMPAT else 400
+        v7_mode = self.refit_full and EXTRA_TIME_V7_FOR_TIME_CV
+        max_rounds = 24 if REG_V5_COMPAT else (48 if v7_mode else 400)
+        if v7_mode:
+            LOG.info("добор времени в режиме v7 (валидация по времени): до %d раундов, тюнинг только пока есть улучшения", max_rounds)
         while self.budget.has(2.0 * self.t_full) and rounds < max_rounds:
             rounds += 1
             before = self.best.score if self.best else None
             LOG.info("=== добор времени, раунд %d (%s)", rounds, self.budget)
             # пока есть улучшения: нечётные раунды — тюнинг LightGBM, чётные — тюнинг XGBoost (если он есть);
-            # когда улучшений давно нет — тюнинг продолжается реже (каждый 8-й раунд, семейства по очереди)
+            # когда улучшений давно нет — тюнинг продолжается реже (каждый 8-й раунд, семейства по очереди);
+            # в режиме v7 при застое тюнинг не возобновляется
             if stale < 3:
                 fam_t = "lgb" if rounds % 2 == 1 else "xgb"
-            elif rounds % 8 == 0:
+            elif rounds % 8 == 0 and not v7_mode:
                 fam_t = "lgb" if (rounds // 8) % 2 == 1 else "xgb"
             else:
                 fam_t = None
@@ -1156,7 +1167,7 @@ class Researcher:
                     safe_call(f"slow_{fam}", self.experiment, f"slow_{fam}", {**cfg, "params": pr}, limit)
             for fam in ("lgb", "xgb", "cb"):
                 cfg = self._best_cfg_of_family(fam)
-                if cfg is None or not self.budget.has(2.0 * self.t_full) or not self._family_close(fam):
+                if cfg is None or not self.budget.has(2.0 * self.t_full) or (not v7_mode and not self._family_close(fam)):
                     continue
                 safe_call(f"extra_seeds_{fam}", self.run_seeds, (100 + rounds,), cfg)
             safe_call("extra_blend", self.run_blend)
