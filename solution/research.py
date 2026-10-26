@@ -21,7 +21,7 @@ from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
 from task_parser import BINARY, LABEL_METRICS, MULTICLASS, REGRESSION, TaskSpec
 from validation import (adversarial_weights, duplicate_groups, effective_sample_share, estimate_test_priors, is_better,
-                        make_folds, score,
+                        make_folds, row_group_ids, score, split_duplicate_groups, tune_group_split,
                         shift_feature_pruning, tune_class_weights_cv)
 
 # ----------------------------------------------------------------- банк гипотез
@@ -59,11 +59,18 @@ HYPOTHESES: list[dict[str, Any]] = [
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке (v2: включена; v5/v6: выключена — на public 17.0 против 15.8)
 CLASS_WEIGHT_CLIP: tuple[float, float] | None = (1 / 3, 3.0)  # обрезка множителей классов (v2: None)
 MASK_UNSEEN_LEVELS = True  # маска невиданных категорий при валидации по времени (v4); False = валидация как в v3
-SCORE_WEIGHT_CLIP = (0.1, 10.0)  # обрезка весов строк в метрике CV (adversarial validation); v10: (0.3, 3.0)
+# v11 (строгие веса похожести на тест в метрике CV: к среднему, 0.1..10, shift_weights с допуском 1%) = 24.89 на public
+# против 26.56 у v10 → выключено; True возвращает поведение v11
+SHIFT_CV_STRICT = False
+SCORE_WEIGHT_CLIP = (0.1, 10.0) if SHIFT_CV_STRICT else (0.3, 3.0)  # обрезка весов строк в метрике CV
+SCORE_WEIGHT_NORM = "mean" if SHIFT_CV_STRICT else "median"
 SCORE_WEIGHT_MIN_ESS = 0.3  # минимальная доля эффективной выборки при взвешивании метрики (иначе веса сглаживаются)
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
-SHIFT_HYPOTHESES = ["shift_weights", "drop_shift"]  # при сдвиге train/test проверяются первыми
-SHIFT_TOLERANCE = 0.01  # допустимая относительная потеря взвешенной CV ради устойчивости к сдвигу (AUC >= 0.8); v10: 0.005
+SHIFT_HYPOTHESES = ["shift_weights", "drop_shift"] if SHIFT_CV_STRICT else ["drop_shift", "shift_weights"]
+SHIFT_TOLERANCE = 0.01 if SHIFT_CV_STRICT else 0.005  # допустимая потеря взвешенной CV ради устойчивости к сдвигу
+# v12: деление блоков одинаковых строк теста между классами в долях вероятностей (Macro F1), параметры по OOF
+# с перекрёстной проверкой по половинам групп (validation.tune_group_split)
+GROUP_SPLIT = True
 # структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
 STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
@@ -78,9 +85,9 @@ EXTRA_TIME_V7_FOR_TIME_CV = True
 # конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
 EVAL_SEEDS_TIME = 3
 DEFAULT_ORDER = {
-    REGRESSION: ["shift_weights", "drop_shift", "lgb_full", "entity_te", "drop_context", "log_target", "sqrt_target", "huber", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["shift_weights", "drop_shift", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["shift_weights", "drop_shift", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "sqrt_target", "huber", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["drop_shift", "shift_weights", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
@@ -173,10 +180,20 @@ class Researcher:
         # группы точных дубликатов строк: при случайной CV одинаковые строки попадали и в train, и в валидацию
         # (UNSW-NB15: 38% повторов) — CV завышалась, а тюнинг подгонялся под запоминание
         self.dup_groups: np.ndarray | None = None
+        self.test_groups: np.ndarray | None = None  # блоки одинаковых строк теста (для деления между классами)
+        self.group_split: tuple[int, float, float] | None = None
+        self.group_split_for: str | None = None
         if periods is None:
             try:
                 self.dup_groups = duplicate_groups(tr[feature_cols])
                 self.profile["duplicate_cv"] = self.dup_groups is not None
+                if self.dup_groups is not None and GROUP_SPLIT and spec.task_type != REGRESSION:
+                    tg = row_group_ids(self.test[feature_cols])
+                    share = 1.0 - len(np.unique(tg)) / max(1, len(tg))
+                    self.profile["test_duplicate_share"] = round(share, 3)
+                    if share >= 0.05:
+                        self.test_groups = tg
+                        LOG.info("дубликаты строк признаков в тесте: %.1f%% — блоки будут делиться между классами по OOF", 100 * share)
             except Exception as e:  # noqa: BLE001
                 LOG.warning("поиск дубликатов не удался: %s", e)
         self.folds = make_folds(spec, self.y, n_splits=n_splits, periods=periods, groups=self.dup_groups)
@@ -221,7 +238,7 @@ class Researcher:
             try:
                 Xb, Xtb = self.features("base")
                 w, auc, top, raw = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs, clip=SCORE_WEIGHT_CLIP,
-                                                       min_ess=SCORE_WEIGHT_MIN_ESS)
+                                                       min_ess=SCORE_WEIGHT_MIN_ESS, normalize=SCORE_WEIGHT_NORM)
                 self.adv_auc = auc
                 self.profile["adversarial_auc"] = round(auc, 3)
                 self.profile["shift_features"] = top[:5]
@@ -382,8 +399,12 @@ class Researcher:
                 span = hi - lo
                 clip = (lo - 0.05 * span if lo < 0 else lo, hi + 0.05 * span)
             cw = self.class_weights if (self.class_weights is not None and self.cw_for == self.best.name) else None
+            labels = None
+            if (self.group_split is not None and self.group_split_for == self.best.name and self.test_groups is not None
+                    and np.ndim(self.best.test_pred) == 2 and not self.spec.proba_columns):
+                labels = split_duplicate_groups(self.best.test_pred, self.test_groups, *self.group_split, class_weights=cw)
             write_submission(self.spec, self.test, self.best.test_pred, self.sample, self.classes,
-                             class_weights=cw, tag=tag, clip_range=clip)
+                             class_weights=cw, tag=tag, clip_range=clip, labels_override=labels)
             self.submission_written = True
         except Exception as e:  # noqa: BLE001
             LOG.exception("не удалось записать submission (%s): %s", tag, e)
@@ -576,7 +597,9 @@ class Researcher:
             c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.shift_drop)),
                  "accept_tol": self._shift_tolerance()}
         elif hid == "shift_weights":
-            c = {**base, "row_weight": "adv", "accept_tol": self._shift_tolerance()}
+            c = {**base, "row_weight": "adv"}
+            if SHIFT_CV_STRICT:
+                c["accept_tol"] = self._shift_tolerance()
         else:
             return None
         # гипотезы о таргете/признаках проверяются на текущей лучшей модели (честное сравнение с лучшим результатом)
@@ -1037,7 +1060,37 @@ class Researcher:
             self.class_weights, self.cw_for = None, None
             self.xlog.add({"name": "class_weight_tuning", "status": "rejected", "score": s, "note": f"cv_gain={gain:+.5f}"})
         self.apply_prior_shift()
+        self.run_group_split_tuning()
         self.write_best("class_weights")
+
+    def run_group_split_tuning(self) -> None:
+        """Деление блоков одинаковых строк теста между классами (Macro F1): параметры по OOF лучшей модели
+        с перекрёстной проверкой по половинам групп дубликатов train."""
+        self.group_split, self.group_split_for = None, None
+        if not GROUP_SPLIT or self.best is None or self.test_groups is None or self.dup_groups is None:
+            return
+        if self.spec.task_type == REGRESSION or self.best.oof.ndim != 2:
+            return
+        if self.spec.metric not in LABEL_METRICS or self.spec.proba_columns:
+            return
+        try:
+            m = oof_mask(self.best.oof)
+            sw = None if self.score_weight is None else self.score_weight[m]
+            cw = self.class_weights if (self.class_weights is not None and self.cw_for == self.best.name) else None
+            prm, s, gain, cross = tune_group_split(self.spec, self.y[m], self.best.oof[m], self.dup_groups[m],
+                                                   sample_weight=sw, class_weights=cw)
+            if prm is not None:
+                self.group_split, self.group_split_for = prm, self.best.name
+                LOG.info(">>> ПРИНЯТО деление блоков дубликатов %s: %s %.5f (выигрыш %+.5f, перекрёстно %s)",
+                         prm, self.spec.metric, s, gain, [round(g, 5) for g in cross])
+                self.xlog.add({"name": "group_split", "status": "ok", "score": s, "improved": True,
+                               "config": {"for": self.best.name, "params": list(prm), "cv_gain": round(gain, 5),
+                                          "cross": [round(g, 5) for g in cross]}})
+            else:
+                self.xlog.add({"name": "group_split", "status": "rejected", "score": s,
+                               "note": f"gain={gain:+.5f} cross={[round(g, 5) for g in cross]}"})
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("деление блоков дубликатов не удалось: %s", e)
 
     def _quick_unweighted_test_proba(self) -> np.ndarray | None:
         """Быстрая модель без весов классов на всём train: её вероятности на тесте нужны для оценки долей классов."""

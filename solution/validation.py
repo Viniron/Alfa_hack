@@ -209,8 +209,8 @@ def estimate_test_priors(proba_test: np.ndarray, prior_train: np.ndarray, n_iter
 
 
 def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0,
-                        max_rows: int = 150_000, clip: tuple[float, float] = (0.1, 10.0), min_ess: float = 0.3
-                        ) -> tuple[np.ndarray | None, float, list[str], np.ndarray | None]:
+                        max_rows: int = 150_000, clip: tuple[float, float] = (0.1, 10.0), min_ess: float = 0.3,
+                        normalize: str = "mean") -> tuple[np.ndarray | None, float, list[str], np.ndarray | None]:
     """Adversarial validation: насколько тест отличается от train.
     Возвращает (веса train-строк для метрики, AUC, топ признаков сдвига, «сырые» веса без обрезки).
     Веса ∝ p(test|x)/(1-p) — оценка плотностного отношения test/train (importance weighting): метрика с такими
@@ -242,11 +242,110 @@ def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, 
         return None, auc, top, None
     p_tr = np.clip(p[: len(idx_tr)], 1e-3, 1 - 1e-3)
     odds = p_tr / (1 - p_tr)
-    odds = odds / np.mean(odds)
+    odds = odds / (np.median(odds) if normalize == "median" else np.mean(odds))
     raw = np.ones(n)
     raw[idx_tr] = odds
-    w = soften_weights(np.clip(raw, clip[0], clip[1]), min_ess=min_ess)
+    w = np.clip(raw, clip[0], clip[1])
+    if normalize != "median":
+        w = soften_weights(w, min_ess=min_ess)
     return w, auc, top, raw
+
+
+def row_group_ids(X: pd.DataFrame) -> np.ndarray:
+    """Код группы точных повторов для каждой строки (хэш строки признаков) — всегда, без порога доли повторов."""
+    try:
+        h = pd.util.hash_pandas_object(X, index=False).values
+    except Exception:  # noqa: BLE001
+        h = pd.util.hash_pandas_object(X.astype(str), index=False).values
+    _, inv = np.unique(h, return_inverse=True)
+    return inv
+
+
+def split_duplicate_groups(proba: np.ndarray, groups: np.ndarray, min_size: int = 3, min_p: float = 0.15,
+                           power: float = 1.0, class_weights: np.ndarray | None = None) -> np.ndarray:
+    """Метки для метрик по меткам (Macro F1): блок одинаковых строк признаков делится между классами
+    пропорционально средней вероятности блока, а не целиком отдаётся argmax.
+    Одинаковые строки с разными метками (UNSW-NB15: DoS/Exploits/Backdoor/Analysis неотличимы по признакам) —
+    argmax отдаёт весь блок одному классу, и полнота остальных классов на этом блоке равна нулю. Для Macro F1
+    (не разлагается по строкам) ожидаемо лучше раздать блок в долях вероятностей: классы с p < min_p не получают
+    ничего, power > 1 заостряет доли. Строки внутри блока неразличимы, поэтому порядок раздачи произвольный.
+    Проверено на OOF задачи 2 по половинам групп: +0.011..0.012 Macro F1 (DoS 0.22 → 0.36)."""
+    p = np.asarray(proba, dtype=float)
+    if class_weights is not None:
+        p = p * np.asarray(class_weights, dtype=float)[None, :]
+    pred = p.argmax(axis=1).copy()
+    groups = np.asarray(groups)
+    order = np.argsort(groups, kind="stable")
+    gs = groups[order]
+    bounds = np.flatnonzero(np.diff(gs)) + 1
+    starts, ends = np.r_[0, bounds], np.r_[bounds, len(gs)]
+    k = p.shape[1]
+    for st, en in zip(starts, ends):
+        n = en - st
+        if n < min_size:
+            continue
+        idx = order[st:en]
+        q = p[idx].mean(axis=0)
+        q = q / max(float(q.sum()), 1e-12)
+        q = np.where(q >= min_p, q, 0.0) ** power
+        if q.sum() <= 0:
+            continue
+        q = q / q.sum()
+        cnt = np.floor(q * n).astype(int)
+        rem = n - int(cnt.sum())
+        if rem > 0:
+            frac = q * n - cnt
+            cnt[np.argsort(-frac)[:rem]] += 1
+        pred[idx] = np.repeat(np.arange(k), cnt)
+    return pred
+
+
+def tune_group_split(spec: TaskSpec, y_true: np.ndarray, proba: np.ndarray, groups: np.ndarray,
+                     sample_weight: np.ndarray | None = None, class_weights: np.ndarray | None = None,
+                     time_limit: float = 240.0) -> tuple[tuple[int, float, float] | None, float, float, list[float]]:
+    """Подбор параметров деления блоков дубликатов (min_size, min_p, power) по OOF с перекрёстной проверкой:
+    группы случайно делятся на две половины, параметры выбираются на одной и проверяются на другой.
+    Принимается, если выигрыш на обеих «чужих» половинах > 0 и общий выигрыш > 0.
+    Возвращает (параметры или None, метрика с делением, общий выигрыш, выигрыши на чужих половинах)."""
+    import time
+
+    sign = 1.0 if spec.direction == "max" else -1.0
+    y_true = np.asarray(y_true)
+    groups = np.asarray(groups)
+    w_all = None if sample_weight is None else np.asarray(sample_weight, dtype=float)
+
+    def sc(mask: np.ndarray, labels: np.ndarray) -> float:
+        return score(spec, y_true[mask], labels[mask], None if w_all is None else w_all[mask])
+
+    full = np.ones(len(y_true), dtype=bool)
+    base_lab = labels_from_proba(proba, class_weights)
+    base = {"all": sc(full, base_lab)}
+    rs = np.random.RandomState(0)
+    half = rs.rand(int(groups.max()) + 1) < 0.5
+    A = half[groups]
+    B = ~A
+    base["A"], base["B"] = sc(A, base_lab), sc(B, base_lab)
+    grid = [(ms, mp, pw) for ms in (2, 3, 5, 10) for mp in (0.05, 0.1, 0.15, 0.25) for pw in (1.0, 1.5, 2.0)]
+    res: dict[tuple[int, float, float], tuple[float, float, float]] = {}
+    t0 = time.time()
+    for prm in grid:
+        if time.time() - t0 > time_limit:
+            LOG.warning("деление блоков: лимит времени, проверено %d из %d сочетаний", len(res), len(grid))
+            break
+        lab = split_duplicate_groups(proba, groups, *prm, class_weights=class_weights)
+        res[prm] = (sc(full, lab), sc(A, lab), sc(B, lab))
+    if not res:
+        return None, base["all"], 0.0, []
+    best_all = max(res, key=lambda k: sign * res[k][0])
+    gain_all = sign * (res[best_all][0] - base["all"])
+    best_a = max(res, key=lambda k: sign * res[k][1])  # выбрано на A → проверяем на B
+    best_b = max(res, key=lambda k: sign * res[k][2])  # выбрано на B → проверяем на A
+    cross = [sign * (res[best_a][2] - base["B"]), sign * (res[best_b][1] - base["A"])]
+    LOG.info("деление блоков дубликатов: лучшее %s, выигрыш %+.5f; перекрёстно %s (параметры по половинам %s / %s)",
+             best_all, gain_all, [round(g, 5) for g in cross], best_a, best_b)
+    if gain_all > 0 and min(cross) > 0:
+        return best_all, res[best_all][0], gain_all, cross
+    return None, base["all"], gain_all, cross
 
 
 def effective_sample_share(w: np.ndarray) -> float:

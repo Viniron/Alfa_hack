@@ -39,7 +39,7 @@ def _write_proba_columns(spec: TaskSpec, test: pd.DataFrame, proba: np.ndarray, 
 
 def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sample: pd.DataFrame | None,
                      classes: list | None, class_weights: np.ndarray | None = None, tag: str = "",
-                     clip_range: tuple[float, float] | None = None) -> Path:
+                     clip_range: tuple[float, float] | None = None, labels_override: np.ndarray | None = None) -> Path:
     """pred: регрессия — (n,), классификация — вероятности (n,k). Пишет task_dir/submission.csv атомарно.
     clip_range — диапазон таргета train: регрессионные предсказания обрезаются до него (защита от выбросов/отрицательных)."""
     out_path = spec.task_dir / "submission.csv"
@@ -67,7 +67,9 @@ def write_submission(spec: TaskSpec, test: pd.DataFrame, pred: np.ndarray, sampl
             values = np.clip(proba[:, 1], 0.0, 1.0)
             LOG.info("бинарная задача с метрикой %s: пишу вероятности класса %r", spec.metric, classes[1] if classes else 1)
         else:
-            if proba.ndim == 1:
+            if labels_override is not None:
+                idx = np.asarray(labels_override).astype(int)  # метки после деления блоков дубликатов
+            elif proba.ndim == 1:
                 idx = proba.astype(int)
             else:
                 if class_weights is not None:
