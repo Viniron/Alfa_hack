@@ -20,7 +20,8 @@ from models import CVResult, ExperimentTimeout, masked_score, oof_mask, run_cv
 from preprocess import FeatureBuilder, _sanitize_name, sanitize_columns
 from submit import write_submission
 from task_parser import BINARY, LABEL_METRICS, MULTICLASS, REGRESSION, TaskSpec
-from validation import (adversarial_weights, duplicate_groups, estimate_test_priors, is_better, make_folds, score,
+from validation import (adversarial_weights, duplicate_groups, effective_sample_share, estimate_test_priors, is_better,
+                        make_folds, score,
                         shift_feature_pruning, tune_class_weights_cv)
 
 # ----------------------------------------------------------------- банк гипотез
@@ -58,9 +59,11 @@ HYPOTHESES: list[dict[str, Any]] = [
 APPLY_PRIOR_SHIFT = False  # поправка долей классов по EM-оценке (v2: включена; v5/v6: выключена — на public 17.0 против 15.8)
 CLASS_WEIGHT_CLIP: tuple[float, float] | None = (1 / 3, 3.0)  # обрезка множителей классов (v2: None)
 MASK_UNSEEN_LEVELS = True  # маска невиданных категорий при валидации по времени (v4); False = валидация как в v3
-SCORE_WEIGHT_CLIP = (0.3, 3.0)  # обрезка весов строк в метрике CV (adversarial validation)
+SCORE_WEIGHT_CLIP = (0.1, 10.0)  # обрезка весов строк в метрике CV (adversarial validation); v10: (0.3, 3.0)
+SCORE_WEIGHT_MIN_ESS = 0.3  # минимальная доля эффективной выборки при взвешивании метрики (иначе веса сглаживаются)
 TRAIN_WEIGHT_CLIP = (0.2, 5.0)  # обрезка весов строк при обучении (гипотеза shift_weights)
-SHIFT_HYPOTHESES = ["drop_shift", "shift_weights"]  # при сдвиге train/test проверяются первыми
+SHIFT_HYPOTHESES = ["shift_weights", "drop_shift"]  # при сдвиге train/test проверяются первыми
+SHIFT_TOLERANCE = 0.01  # допустимая относительная потеря взвешенной CV ради устойчивости к сдвигу (AUC >= 0.8); v10: 0.005
 # структурные гипотезы (про устройство данных, а не про модель) идут первыми независимо от плана LLM
 STRUCT_HYPOTHESES = ["entity_te", "entity_lags", "entity_resid", "drop_context", "drop_context_all", "ctx_norm", "ctx_norm_keep", "ctx_lag", "recency"]
 # True = регрессия ровно как в v5 (без entity_resid и тюнинга XGBoost, 24 раунда добора) — для точного измерения
@@ -75,9 +78,9 @@ EXTRA_TIME_V7_FOR_TIME_CV = True
 # конфиг даёт 30.9..34.7 в зависимости от сида) → каждая гипотеза оценивается средним по нескольким сидам
 EVAL_SEEDS_TIME = 3
 DEFAULT_ORDER = {
-    REGRESSION: ["drop_shift", "shift_weights", "lgb_full", "entity_te", "drop_context", "log_target", "sqrt_target", "huber", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    MULTICLASS: ["drop_shift", "shift_weights", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
-    BINARY: ["drop_shift", "shift_weights", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    REGRESSION: ["shift_weights", "drop_shift", "lgb_full", "entity_te", "drop_context", "log_target", "sqrt_target", "huber", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    MULTICLASS: ["shift_weights", "drop_shift", "cw_balanced", "cw_sqrt", "lgb_full", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
+    BINARY: ["shift_weights", "drop_shift", "lgb_full", "cw_sqrt", "entity_te", "drop_context", "fe1", "xgboost", "lgb_tune", "catboost", "extra_trees", "fe2", "lgb_big", "lgb_dart_like", "seeds"],
 }
 # когда тест — новый период: сначала структурные гипотезы (история сущности, контекстные признаки)
 TIME_ORDER = {
@@ -217,7 +220,8 @@ class Researcher:
         if not spec.time_col:
             try:
                 Xb, Xtb = self.features("base")
-                w, auc, top, raw = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs, clip=SCORE_WEIGHT_CLIP)
+                w, auc, top, raw = adversarial_weights(Xb, Xtb, n_jobs=self.n_jobs, clip=SCORE_WEIGHT_CLIP,
+                                                       min_ess=SCORE_WEIGHT_MIN_ESS)
                 self.adv_auc = auc
                 self.profile["adversarial_auc"] = round(auc, 3)
                 self.profile["shift_features"] = top[:5]
@@ -225,7 +229,8 @@ class Researcher:
                 if w is not None:
                     self.score_weight = w
                     self.adv_raw = raw
-                    LOG.info("метрика CV взвешена по похожести на тест (веса %.2f..%.2f)", w.min(), w.max())
+                    LOG.info("метрика CV взвешена по похожести на тест (веса %.2f..%.2f, эффективная выборка %.0f%%)",
+                             w.min(), w.max(), 100 * effective_sample_share(w))
                     # какие признаки «делают» сдвиг: жадно убираем, пока тест не перестанет отличаться от train
                     dropped, aucs = shift_feature_pruning(Xb, Xtb, n_jobs=self.n_jobs)
                     self.shift_drop = dropped
@@ -571,7 +576,7 @@ class Researcher:
             c = {**base, "drop_features": sorted(set(base.get("drop_features") or []) | set(self.shift_drop)),
                  "accept_tol": self._shift_tolerance()}
         elif hid == "shift_weights":
-            c = {**base, "row_weight": "adv"}
+            c = {**base, "row_weight": "adv", "accept_tol": self._shift_tolerance()}
         else:
             return None
         # гипотезы о таргете/признаках проверяются на текущей лучшей модели (честное сравнение с лучшим результатом)
@@ -612,11 +617,11 @@ class Researcher:
         return res
 
     def _shift_tolerance(self) -> float:
-        """Допустимая относительная потеря CV ради устойчивости к сдвигу. Допуск крошечный (в пределах шума CV):
-        проверено на задаче 2, что удаление признаков сдвига не меняет предсказания на тесте, а CV теряет
-        заметно, — поэтому решает честная CV, допуск лишь покрывает «равные в пределах шума» случаи
-        (например, индексоподобный признак, бесполезный для теста)."""
-        return 0.005 if self.adv_auc >= 0.8 else 0.0
+        """Допустимая относительная потеря взвешенной CV ради устойчивости к сдвигу (в пределах шума CV).
+        v11: взвешенная метрика стала строже (веса 0.1..10), и гипотезы shift_weights/drop_shift оцениваются ею
+        честнее; допуск 1% покрывает «равные в пределах шума» случаи. Удаление признаков сдвига на задаче 2
+        CV теряет заметно и не помогает на похожих на тест строках — его решает CV; веса при обучении помогали."""
+        return SHIFT_TOLERANCE if self.adv_auc >= 0.8 else 0.0
 
     def _build_ctx_norm(self) -> None:
         """z-score контекстных признаков внутри периода (train — по своим периодам, test — по своим):

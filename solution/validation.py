@@ -209,11 +209,15 @@ def estimate_test_priors(proba_test: np.ndarray, prior_train: np.ndarray, n_iter
 
 
 def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0,
-                        max_rows: int = 150_000, clip: tuple[float, float] = (0.3, 3.0)
+                        max_rows: int = 150_000, clip: tuple[float, float] = (0.1, 10.0), min_ess: float = 0.3
                         ) -> tuple[np.ndarray | None, float, list[str], np.ndarray | None]:
     """Adversarial validation: насколько тест отличается от train.
     Возвращает (веса train-строк для метрики, AUC, топ признаков сдвига, «сырые» веса без обрезки).
-    Веса ∝ p(test|x)/(1-p), нормированы к медиане 1 и обрезаны в clip; None, если сдвига нет (AUC < 0.7)."""
+    Веса ∝ p(test|x)/(1-p) — оценка плотностного отношения test/train (importance weighting): метрика с такими
+    весами — несмещённая оценка качества на тесте при сдвиге признаков. Нормированы к среднему 1, обрезаны в clip
+    и сглажены, если эффективная выборка меньше min_ess·n; None, если сдвига нет (AUC < 0.7).
+    v11: до этого веса нормировались к медиане и обрезались в (0.3, 3) — слишком мягко: на задаче с AUC 0.88
+    гипотезы устойчивости к сдвигу отвергались, хотя на «похожих на тест» строках давали +0.03..0.05 Macro F1."""
     import lightgbm as lgb
     from sklearn.model_selection import StratifiedKFold
 
@@ -238,11 +242,35 @@ def adversarial_weights(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, 
         return None, auc, top, None
     p_tr = np.clip(p[: len(idx_tr)], 1e-3, 1 - 1e-3)
     odds = p_tr / (1 - p_tr)
-    odds = odds / np.median(odds)
+    odds = odds / np.mean(odds)
     raw = np.ones(n)
     raw[idx_tr] = odds
-    w = np.clip(raw, clip[0], clip[1])
+    w = soften_weights(np.clip(raw, clip[0], clip[1]), min_ess=min_ess)
     return w, auc, top, raw
+
+
+def effective_sample_share(w: np.ndarray) -> float:
+    """Доля эффективного размера выборки при весах w: (Σw)² / (n·Σw²). 1 — веса равные."""
+    w = np.asarray(w, dtype=float)
+    return float(w.sum() ** 2 / (len(w) * np.sum(w ** 2))) if len(w) and np.sum(w ** 2) > 0 else 1.0
+
+
+def soften_weights(w: np.ndarray, min_ess: float = 0.3) -> np.ndarray:
+    """Если веса слишком «острые» (эффективная выборка меньше min_ess от n — метрика шумная),
+    сглаживает их степенью alpha < 1 (двоичный поиск), сохраняя порядок. Нормирует к среднему 1."""
+    w = np.asarray(w, dtype=float)
+    w = w / w.mean()
+    if effective_sample_share(w) >= min_ess:
+        return w
+    lo, hi = 0.0, 1.0
+    for _ in range(20):
+        mid = 0.5 * (lo + hi)
+        if effective_sample_share(w ** mid) >= min_ess:
+            lo = mid
+        else:
+            hi = mid
+    out = w ** lo
+    return out / out.mean()
 
 
 def shift_feature_pruning(X: pd.DataFrame, X_test: pd.DataFrame, n_jobs: int = 4, seed: int = 0, auc_stop: float = 0.7,
